@@ -1037,6 +1037,45 @@ public class MeasureRhythm
         return (time.compareTo(tRight) < 0) ? time : null;
     }
 
+    //----------//
+    // isBinary //
+    //----------//
+    /**
+     * Tell whether a time value owes nothing to a tuplet: its denominator is a power of 2.
+     * <p>
+     * When the slot time and the end of a voice are both such values, only an implicit
+     * triplet can make them meet later on, and only if they are 3 to 2 apart.
+     *
+     * @param time the time value
+     * @return true if binary
+     */
+    private static boolean isBinary (Rational time)
+    {
+        final int den = Math.abs(time.den);
+
+        return (den > 0) && ((den & (den - 1)) == 0);
+    }
+
+    //----------------//
+    // isTripletRatio //
+    //----------------//
+    /**
+     * Tell whether two times from measure start are 3 to 2 apart, as when one voice is made
+     * of implicit triplets.
+     * <p>
+     * A 5 to 4 gap, which an unmarked quintuplet could explain, is not let through: it more
+     * often comes from a voice wrongly continued.
+     *
+     * @param t1 one time
+     * @param t2 another time
+     * @return true if the larger is 3/2 of the smaller
+     */
+    private static boolean isTripletRatio (Rational t1,
+                                           Rational t2)
+    {
+        return t1.times(2).equals(t2.times(3)) || t1.times(3).equals(t2.times(2));
+    }
+
     //-------------//
     // shrinkVoice //
     //-------------//
@@ -1730,7 +1769,8 @@ public class MeasureRhythm
                             if (!actEnd.equals(slotTime)) {
                                 logger.debug("{} slotTime:{} end:{}", slot, slotTime, actEnd);
 
-                                if (implicitTuplets) {
+                                if (implicitTuplets && (!setChords.isEmpty() || !isBinary(slotTime)
+                                        || !isBinary(actEnd) || isTripletRatio(slotTime, actEnd))) {
                                     // Check delta ratio since previous synchro (w/ slot time)
                                     for (AbstractChordInter setCh : setChords) {
                                         Rational ratio = deltaRatio(setCh, slotTime, act, actEnd);
