@@ -420,7 +420,20 @@ public abstract class VectorChecker
      */
     public static boolean isDrawn (Inter inter)
     {
-        final Sheet sheet = inter.getSig().getSystem().getSheet();
+        return isDrawn(inter.getSig().getSystem().getSheet(), inter);
+    }
+
+    /**
+     * Tell whether the PDF draws, at the center of a symbol not yet in the sig, a symbol of
+     * the same kind.
+     *
+     * @param sheet the sheet at hand
+     * @param inter the recognized symbol
+     * @return false if the page is not read from a vector PDF or draws no such symbol there
+     */
+    public static boolean isDrawn (Sheet sheet,
+                                   Inter inter)
+    {
         final VectorSymbols vectorSymbols = VectorSymbols.of(sheet);
         final Kind kind = kindOf(inter);
 
