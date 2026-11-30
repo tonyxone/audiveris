@@ -239,24 +239,23 @@ public abstract class VectorChecker
                 continue;
             }
 
+            // A rest drawn where it was read, of its very kind, is there, though a system with
+            // few rests and one false reading does not trust the category: the two quarter rests
+            // of page 2 of Debussy's first Arabesque, read weak, were purged
+            if (!trusted && (category == Category.REST)) {
+                confirm(good);
+                drawn.addAll(good);
+                nConfirmed += good.size();
+
+                continue;
+            }
+
             if (!trusted) {
                 continue;
             }
 
             bad.addAll(confused.getOrDefault(category, Collections.emptyList()));
-
-            for (Inter inter : good) {
-                inter.setGrade(Math.max(inter.getGrade(), Grades.intrinsicRatio));
-
-                // A rest chord got its grade from the rest as first read: as weak as it was,
-                // the chord would be purged, and the drawn rest with it
-                if ((inter instanceof RestInter rest) && (rest.getChord() != null)) {
-                    final Double chordGrade = rest.getChord().getGrade();
-                    rest.getChord().setGrade((chordGrade == null) ? Grades.intrinsicRatio
-                            : Math.max(chordGrade, Grades.intrinsicRatio));
-                }
-            }
-
+            confirm(good);
             drawn.addAll(good);
 
             for (Inter inter : bad) {
@@ -276,6 +275,29 @@ public abstract class VectorChecker
 
         logger.debug("S#{} vector check: {} confirmed, {} removed", system.getId(), nConfirmed,
                 nRemoved);
+    }
+
+    //---------//
+    // confirm //
+    //---------//
+    /**
+     * Raise the grade of recognized symbols the PDF draws.
+     *
+     * @param good the symbols drawn
+     */
+    private static void confirm (List<Inter> good)
+    {
+        for (Inter inter : good) {
+            inter.setGrade(Math.max(inter.getGrade(), Grades.intrinsicRatio));
+
+            // A rest chord got its grade from the rest as first read: as weak as it was,
+            // the chord would be purged, and the drawn rest with it
+            if ((inter instanceof RestInter rest) && (rest.getChord() != null)) {
+                final Double chordGrade = rest.getChord().getGrade();
+                rest.getChord().setGrade((chordGrade == null) ? Grades.intrinsicRatio
+                        : Math.max(chordGrade, Grades.intrinsicRatio));
+            }
+        }
     }
 
     //-------------------//
@@ -1540,6 +1562,7 @@ public abstract class VectorChecker
     public static void checkSymbols (SystemInfo system)
     {
         final VectorSymbols vectorSymbols = VectorSymbols.of(system.getSheet());
+
         if (!vectorSymbols.isEmpty()) {
             for (Inter inter : system.getSig().inters(HeadInter.class)) {
                 if ((inter.getShape() != null) && inter.getShape().isSmallHead()
