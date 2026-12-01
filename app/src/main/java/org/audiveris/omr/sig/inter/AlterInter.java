@@ -329,6 +329,7 @@ public class AlterInter
 
             AlterHeadRelation bestRel = null;
             Inter bestHead = null;
+            boolean bestOnPitch = false;
             double bestYGap = Double.MAX_VALUE;
 
             for (Inter head : notes) {
@@ -341,9 +342,14 @@ public class AlterInter
                 rel.setOutGaps(scale.pixelsToFrac(xGap), scale.pixelsToFrac(yGap), profile);
 
                 if (rel.getGrade() >= rel.getMinGrade()) {
-                    if ((bestRel == null) || (bestYGap > yGap)) {
+                    // A head of the very pitch of the accidental comes first
+                    final boolean onPitch = isOnPitch(head);
+
+                    if ((bestRel == null) || (onPitch && !bestOnPitch) || ((onPitch
+                            == bestOnPitch) && (bestYGap > yGap))) {
                         bestRel = rel;
                         bestHead = head;
+                        bestOnPitch = onPitch;
                         bestYGap = yGap;
                     }
                 }
@@ -363,6 +369,27 @@ public class AlterInter
         }
 
         return Collections.emptySet();
+    }
+
+    //-----------//
+    // isOnPitch //
+    //-----------//
+    /**
+     * Tell whether a head, of the staff of this accidental, has its pitch.
+     * <p>
+     * The head nearest to the reference point of a flat, three quarters down its box, may be
+     * the one a step below: the glyph of a flat close to ledgers may take some of them in, as
+     * the flat before the E flat high above the staff in bar 163 of Chopin's first Ballade, and
+     * the flat then goes to the D after it.
+     *
+     * @param head the candidate head
+     * @return true if of the same staff and pitch
+     */
+    private boolean isOnPitch (Inter head)
+    {
+        return (pitch != null) && (head.getStaff() == staff)
+                && (head instanceof HeadInter note) && (note.getPitch() != null)
+                && (note.getIntegerPitch() == (int) Math.rint(pitch));
     }
 
     //-------------//
