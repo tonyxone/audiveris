@@ -799,12 +799,16 @@ public class OctaveShiftInter
             return Collections.emptyList();
         }
 
+        // A chord under the value sign is shifted as well: a grace note may stand right there,
+        // before the dashes, as the grace E natural opening the 8va of bar 257 of Chopin's
+        // first Ballade, which would sound an octave low
+        final double left = (bounds != null) ? Math.min(line.getX1(), bounds.x) : line.getX1();
         final List<AbstractChordInter> staffChords = staff.getChords();
         for (Iterator<AbstractChordInter> it = staffChords.iterator(); it.hasNext();) {
             final AbstractChordInter chord = it.next();
             final Point center = chord.getCenter();
 
-            if (center.x < line.getX1() || center.x > line.getX2()) {
+            if (center.x < left || center.x > line.getX2()) {
                 it.remove();
             }
         }

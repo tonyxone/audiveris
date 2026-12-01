@@ -797,7 +797,16 @@ public class PartwiseBuilder
         final Staff staff = note.getStaff();
         final Point center = note.getChord().getCenter();
 
-        for (OctaveShiftInter os : octaveShiftNumbers.keySet()) {
+        // Every octave line of the system counts, not only the ones started so far: the
+        // voices of a measure are written one after the other, and the first chord of a line
+        // may belong to a voice written after the notes under it.
+        if (note.getSig() == null) {
+            return 0;
+        }
+
+        for (Inter inter : note.getSig().inters(OctaveShiftInter.class)) {
+            final OctaveShiftInter os = (OctaveShiftInter) inter;
+
             if (os.getStaff() == staff) {
                 final AbstractChordInter first = os.getChord(LEFT);
                 if (first == null) {
