@@ -43,6 +43,7 @@ import org.audiveris.omr.sheet.SystemInfo;
 import org.audiveris.omr.sheet.note.HeadSeedScale;
 import org.audiveris.omr.sheet.rhythm.Measure;
 import org.audiveris.omr.sheet.stem.HeadLinker;
+import org.audiveris.omr.sheet.vector.VectorSymbols;
 import org.audiveris.omr.sig.GradeImpacts;
 import org.audiveris.omr.sig.SIGraph;
 import org.audiveris.omr.sig.relation.AlterHeadRelation;
@@ -518,6 +519,15 @@ public class HeadInter
 
         // Look for previous accidental with same note step in the same measure
         // Let's avoid the use of time slots (which would require RHYTHMS step to be done!)
+        // An engraver lets an accidental reach the notes written at the same place, even across
+        // the start or end of an octave line, as the 8va arpeggios of the old edition of
+        // Chopin's Winter Wind etude. LilyPond remembers it by the pitch played instead: in bar
+        // 56 of Liszt's third Consolation, the natural of an A5 before an 8va starts leaves
+        // the A flats written at the same place under it, and the octave compared is then the
+        // sounding one.
+        final boolean bySound = (sig != null) && VectorSymbols.of(sig.getSystem().getSheet())
+                .isLilyPond();
+        final int octave = bySound ? (getOctave() + getOctaveShift()) : getOctave();
         Measure measure = getChord().getMeasure();
         List<Inter> heads = new ArrayList<>();
 
@@ -533,8 +543,9 @@ public class HeadInter
 
             if (head == this) {
                 started = true;
-            } else if (started && (head.getStep() == getStep()) && (head.getOctave() == getOctave())
-                    && (head.getStaff() == getStaff())) {
+            } else if (started && (head.getStep() == getStep()) && ((bySound ? (head.getOctave()
+                    + head.getOctaveShift()) : head.getOctave()) == octave) && (head.getStaff()
+                            == getStaff())) {
                 accidental = head.getAccidental();
 
                 if (accidental != null) {
@@ -544,6 +555,45 @@ public class HeadInter
         }
 
         return null;
+    }
+
+    //----------------//
+    // getOctaveShift //
+    //----------------//
+    /**
+     * Report the octave shift, if any, of the octave line over the chord of this head.
+     *
+     * @return the shift in octaves: 0, +/-1, +/-2 or +/-3
+     */
+    public int getOctaveShift ()
+    {
+        final AbstractChordInter chord = getChord();
+
+        if ((sig == null) || (chord == null)) {
+            return 0;
+        }
+
+        final int x = chord.getCenter().x;
+
+        for (Inter inter : sig.inters(OctaveShiftInter.class)) {
+            final OctaveShiftInter os = (OctaveShiftInter) inter;
+
+            if (os.getStaff() != getStaff()) {
+                continue;
+            }
+
+            final AbstractChordInter first = os.getChord(HorizontalSide.LEFT);
+            final AbstractChordInter last = os.getChord(HorizontalSide.RIGHT);
+
+            if ((first != null) && (last != null) && (x >= first.getCenter().x) && (x <= last
+                    .getCenter().x)) {
+                final Integer shift = os.getShift();
+
+                return (shift != null) ? shift : 0;
+            }
+        }
+
+        return 0;
     }
 
     //------------//
