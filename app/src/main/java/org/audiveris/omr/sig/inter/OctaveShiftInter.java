@@ -1990,6 +1990,12 @@ public class OctaveShiftInter
     /**
      * Tell whether a column holds the end hook of a line: ink from the line row down or up
      * for most of an interline, and none on the other side, unlike a stem crossing it.
+     * <p>
+     * A dashed hook, as LilyPond draws at the end of the 8va lines of Chopin's Black Keys
+     * etude, is inked for only half of it: once its first dash goes down from the line row for
+     * half of it, thin, half is enough. A thick dot of a dotted line is not thin.
+     * Otherwise the line went on to a fingering just after the hook, and the note under it
+     * was shifted as well.
      */
     private static boolean isHook (ByteProcessor buf,
                                    int c,
@@ -2021,6 +2027,30 @@ public class OctaveShiftInter
 
             if (ink >= 0.9 * lg) {
                 return true;
+            }
+
+            // A dash of the hook starts at the line, whose row may be one off the one scanned,
+            // and goes down thin, unlike a thick dot of a dotted line
+            final int start = r + dir * (1 + lg / 2);
+            final int side = Math.max(2, clearance / 2);
+
+            if ((ink >= 0.5 * lg) && (start >= 0) && (start < buf.getHeight()) && (c - side >= 0)
+                    && (c + side < buf.getWidth())) {
+                boolean attached = true;
+                boolean thin = true;
+
+                for (int y = r + dir; y != start; y += dir) {
+                    attached &= buf.get(c, y) == 0;
+
+                    // Past the thin line, nothing on either side
+                    if (Math.abs(y - r) >= 3) {
+                        thin &= (buf.get(c - side, y) != 0) && (buf.get(c + side, y) != 0);
+                    }
+                }
+
+                if (attached && thin) {
+                    return true;
+                }
             }
         }
 
