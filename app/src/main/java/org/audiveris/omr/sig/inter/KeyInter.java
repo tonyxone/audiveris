@@ -1150,6 +1150,9 @@ public class KeyInter
         sysAlters = sysAlters.stream().filter(al -> ShapeSet.KeyValidShapes.contains(al.getShape()))
                 .collect(Collectors.toList());
 
+        // Keys found, checked against the other staves of their part
+        final List<KeyCandidate> candidates = new ArrayList<>();
+
         for (Staff staff : system.getStaves()) {
             // Skip staff header
             final StaffHeader header = staff.getHeader();
@@ -1196,10 +1199,79 @@ public class KeyInter
                     final List<AlterInter> members = staffAlters.subList(
                             i,
                             i + Math.abs(keyConfig.fifths));
-                    buildKey(keyConfig, members);
+                    candidates.add(new KeyCandidate(staff, keyConfig, new ArrayList<>(members)));
                     i += members.size() - 1;
                 }
             }
+        }
+
+        final Scale scale = system.getSheet().getScale();
+        final double maxDx = scale.toPixelsDouble(constants.maxStaffKeyShift);
+        final double maxHeadDx = scale.toPixelsDouble(constants.maxChordAlterDx);
+        final List<Inter> heads = system.getSig().inters(HeadInter.class);
+
+        for (KeyCandidate candidate : candidates) {
+            if (!candidate.isOnEveryStaff(candidates, maxDx) && candidate.isChordAlters(
+                    heads,
+                    maxHeadDx)) {
+                logger.debug("Signs of a chord on one staff of the part are no key: {}",
+                        Inters.ids(candidate.members));
+            } else {
+                buildKey(candidate.config, candidate.members);
+            }
+        }
+    }
+
+    //--------------//
+    // KeyCandidate //
+    //--------------//
+    /**
+     * Signs that make a key on a staff.
+     * <p>
+     * A key changes on every staff of a part at once: signs that make a key on one staff only,
+     * each just before a head of its pitch, are the accidentals of a chord, as the flats of B and
+     * E of the first chord of bar 15 of Mozart's Gigue K. 574, which a key of two flats would put
+     * just there. Taken for a key, they would alter the notes to the end of the system.
+     */
+    private record KeyCandidate (Staff staff,
+                                 KeyConfig config,
+                                 List<AlterInter> members)
+    {
+        boolean isOnEveryStaff (List<KeyCandidate> all,
+                                double maxDx)
+        {
+            if (staff.getPart() == null) {
+                return true;
+            }
+
+            final double x = members.get(0).getCenter().x;
+
+            for (Staff other : staff.getPart().getStaves()) {
+                if ((other != staff) && all.stream().noneMatch(c -> (c.staff == other)
+                        && (c.config.fifths == config.fifths) && (c.config.shape == config.shape)
+                        && (Math.abs(c.members.get(0).getCenter().x - x) <= maxDx))) {
+                    return false;
+                }
+            }
+
+            return true;
+        }
+
+        boolean isChordAlters (List<Inter> heads,
+                               double maxDx)
+        {
+            for (AlterInter alter : members) {
+                final int pitch = alter.getIntegerPitch();
+                final double x = alter.getCenter().x;
+
+                if (heads.stream().noneMatch(h -> (h.getStaff() == staff)
+                        && (((HeadInter) h).getIntegerPitch() == pitch)
+                        && (h.getCenter().x > x) && (h.getCenter().x - x <= maxDx))) {
+                    return false;
+                }
+            }
+
+            return true;
         }
     }
 
@@ -1572,6 +1644,14 @@ public class KeyInter
         private final Fraction maxInternalXGap = new Fraction(
                 0.5,
                 "Maximum abscissa gap between two key signs");
+
+        private final Fraction maxStaffKeyShift = new Fraction(
+                2.0,
+                "Maximum abscissa shift between the keys of the staves of a part");
+
+        private final Fraction maxChordAlterDx = new Fraction(
+                3.0,
+                "Maximum abscissa distance from a chord accidental to its head");
 
         private final Fraction maxHeaderKeyGap = new Fraction(
                 2.0,
