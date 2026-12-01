@@ -86,6 +86,7 @@ import java.util.Collection;
 import java.util.Collections;
 import java.util.Comparator;
 import java.util.Iterator;
+import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
@@ -989,19 +990,24 @@ public class OctaveShiftInter
         final Sheet sheet = system.getSheet();
         final int margin = sheet.getScale().getInterline() / 2;
         final List<Inter> known = system.getSig().inters(OctaveShiftInter.class);
+        final Map<Glyph, VectorSymbols.Kind> drawn = new LinkedHashMap<>();
+        final List<Rectangle> drawnBoxes = new ArrayList<>();
 
         for (Map.Entry<Glyph, VectorSymbols.Kind> entry : VectorChecker.drawnOctaves(system)
                 .entrySet()) {
             final Glyph glyph = entry.getKey();
-            final Rectangle around = glyph.getBounds();
-            around.grow(margin, margin);
-
             final Staff staff = system.getClosestStaff(glyph.getCenter2D());
 
             if (staff == null) {
                 continue;
             }
 
+            // A sign is drawn there, even a lone value whose line cannot be followed
+            final Rectangle around = glyph.getBounds();
+            around.grow(margin, margin);
+            drawnBoxes.add(around);
+
+            // A lone italic value may as well be the number of a tuplet: not read on its own
             final VectorSymbols.Kind kind = entry.getValue();
 
             if (((kind == VectorSymbols.Kind.OCTAVE_8_BARE)
@@ -1009,6 +1015,37 @@ public class OctaveShiftInter
                             staff)) {
                 continue;
             }
+
+            drawn.put(glyph, kind);
+        }
+
+        // On a page whose symbols are all read from the PDF, a sign recognized where none is
+        // drawn is a word, as the "dim." under the bass of bar 204 of Beethoven's Pathetique,
+        // read as a 15: it would shift the notes under it two octaves.
+        if (VectorSymbols.of(sheet).isFullFont()) {
+            for (Inter os : new ArrayList<>(known)) {
+                final Rectangle value = (os.getGlyph() != null) ? os.getGlyph().getBounds()
+                        : os.getBounds();
+
+                if (drawnBoxes.stream().noneMatch(box -> box.intersects(value))) {
+                    if (os.isVip()) {
+                        logger.info("VIP {} not drawn", os);
+                    }
+
+                    logger.debug("{} not drawn", os);
+                    os.remove();
+                    known.remove(os);
+                }
+            }
+        }
+
+        for (Map.Entry<Glyph, VectorSymbols.Kind> entry : drawn.entrySet()) {
+            final Glyph glyph = entry.getKey();
+            final Rectangle around = glyph.getBounds();
+            around.grow(margin, margin);
+
+            final Staff staff = system.getClosestStaff(glyph.getCenter2D());
+            final VectorSymbols.Kind kind = entry.getValue();
 
             // A sign already recognized there is confirmed: the value of a weak one may get
             // purged otherwise. Its bounds take its line in, so compare with its value.
