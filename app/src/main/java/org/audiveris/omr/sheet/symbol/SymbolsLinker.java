@@ -504,7 +504,7 @@ public class SymbolsLinker
                 Shape.FLAT,
                 Shape.DOUBLE_SHARP,
                 Shape.DOUBLE_FLAT }) {
-            for (Glyph glyph : VectorChecker.missedGlyphs(system, shape, known)) {
+            for (Glyph glyph : VectorChecker.missedGlyphs(system, shape, known, true)) {
                 final Staff staff = system.getClosestStaff(glyph.getCenter2D());
 
                 if (staff == null) {
