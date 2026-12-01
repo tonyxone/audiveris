@@ -385,7 +385,7 @@ public class AlterInter
      * @param head the candidate head
      * @return true if of the same staff and pitch
      */
-    private boolean isOnPitch (Inter head)
+    public boolean isOnPitch (Inter head)
     {
         return (pitch != null) && (head.getStaff() == staff)
                 && (head instanceof HeadInter note) && (note.getPitch() != null)
