@@ -26,6 +26,7 @@ import org.audiveris.omr.constant.ConstantSet;
 import org.audiveris.omr.glyph.Shape;
 import org.audiveris.omr.math.GeoUtil;
 import org.audiveris.omr.math.Rational;
+import org.audiveris.omr.sheet.Scale;
 import org.audiveris.omr.sheet.Staff;
 import org.audiveris.omr.sig.SIGraph;
 import org.audiveris.omr.sig.inter.AbstractBeamInter;
@@ -445,7 +446,9 @@ public class TupletsBuilder
         // A tuplet sign is centered on the chords it embraces. Besides the closest chords, try
         // the chords closest in abscissa, which a sign far above or below its chords favors,
         // and keep the better centered. When the sign lies between two staves, the closer staff
-        // is kept only if the sign is centered on its chords there. These other choices must
+        // is kept, unless the sign is centered much better on the chords of another one (as a
+        // "3" between the staves of Hisaishi's Bygone Days, bar 10, off the middle of the bass
+        // chords and right over the middle of the treble triplet it belongs to). These must
         // embrace consecutive chords, and are looked for only for a well recognized sign whose
         // usual choice exists: a sign it cannot link to chords is no tuplet sign, perhaps a
         // fingering.
@@ -453,6 +456,7 @@ public class TupletsBuilder
         final Comparator<AbstractChordInter> byAbscissa = Comparator.comparingInt(
                 chord -> Math.abs(chord.getCenter().x - signX));
         SortedSet<AbstractChordInter> first = null;
+        SortedSet<AbstractChordInter> kept = null;
 
         for (int i = 0; i < staves.size(); i++) {
             final Staff staff = staves.get(i);
@@ -500,12 +504,16 @@ public class TupletsBuilder
                 }
             }
 
-            if (best != null) {
-                return best;
+            if ((best != null) && ((kept == null) || isMuchBetterCentered(
+                    tuplet,
+                    best,
+                    kept,
+                    staff))) {
+                kept = best;
             }
         }
 
-        return first;
+        return (kept != null) ? kept : first;
     }
 
     private static SortedSet<AbstractChordInter> embracedOnStaff (TupletInter tuplet,
@@ -619,6 +627,39 @@ public class TupletsBuilder
         final double middle = (chords.first().getCenter().x + chords.last().getCenter().x) / 2;
 
         return Math.abs(tuplet.getCenter().x - middle);
+    }
+
+    //----------------------//
+    // isMuchBetterCentered //
+    //----------------------//
+    /**
+     * Tell whether the tuplet sign is centered much better on some chords than on the chords
+     * kept so far, and embraces no fewer of them (as Jonny May's Happy Birthday, bar 31, whose
+     * "3" under a treble triplet falls right between two bass chords).
+     *
+     * @param tuplet the tuplet sign
+     * @param chords the chords to check
+     * @param kept   the chords kept so far
+     * @param staff  the staff of the chords to check
+     * @return true if no fewer chords are embraced, and if both the ratio and the difference
+     *         of shifts are large enough
+     */
+    private static boolean isMuchBetterCentered (TupletInter tuplet,
+                                                 SortedSet<AbstractChordInter> chords,
+                                                 SortedSet<AbstractChordInter> kept,
+                                                 Staff staff)
+    {
+        if (chords.size() < kept.size()) {
+            return false;
+        }
+
+        final double shift = centerShift(tuplet, chords);
+        final double keptShift = centerShift(tuplet, kept);
+        final double minGap = constants.minBetterShiftGap.getValue()
+                * staff.getSpecificInterline();
+
+        return (shift <= constants.maxBetterShiftRatio.getValue() * keptShift)
+                && ((keptShift - shift) >= minGap);
     }
 
     //----------------//
@@ -883,5 +924,15 @@ public class TupletsBuilder
         private final Constant.Ratio minAlternativeGrade = new Constant.Ratio(
                 0.6,
                 "Minimum grade of a tuplet sign to look for other chords than the closest ones");
+
+        private final Constant.Ratio maxBetterShiftRatio = new Constant.Ratio(
+                0.33,
+                "Maximum ratio of the shift of a tuplet sign on another staff to its shift on the"
+                        + " closer staff, to prefer the other staff");
+
+        private final Scale.Fraction minBetterShiftGap = new Scale.Fraction(
+                0.5,
+                "Minimum difference between the shifts of a tuplet sign on the closer staff and on"
+                        + " another staff, to prefer the other staff");
     }
 }
