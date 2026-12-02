@@ -151,7 +151,8 @@ public abstract class VectorChecker
             }
 
             // So is a dot on an accidental the PDF draws, as the bit of a sharp's right stem left
-            // out once small heads are read, which made a dotted note in Mozart's Rondo alla Turca
+            // out once small heads are read, which made a dotted note in Mozart's Rondo alla Turca,
+            // or on a parenthesis, as the one of a cautionary head in Pachelbel's Canon (bar 61)
             if (!same && (kind.category == Category.DOT) && isOnAccidental(vectorSymbols, inter)) {
                 if (inter.isVip()) {
                     logger.info("VIP {} is a piece of an accidental", inter);
@@ -365,8 +366,8 @@ public abstract class VectorChecker
     // isOnAccidental //
     //----------------//
     /**
-     * Tell whether the center of a recognized symbol lies within an accidental the PDF
-     * draws, and on no note head.
+     * Tell whether the center of a recognized symbol lies within an accidental or a
+     * parenthesis the PDF draws, and on no note head.
      */
     private static boolean isOnAccidental (VectorSymbols vectorSymbols,
                                            Inter inter)
@@ -378,9 +379,11 @@ public abstract class VectorChecker
             return false;
         }
 
-        for (Symbol symbol : vectorSymbols.intersected(Category.ACCIDENTAL, spot)) {
-            if (symbol.bounds().contains(center.x, center.y)) {
-                return true;
+        for (Category category : new Category[] { Category.ACCIDENTAL, Category.PARENTHESIS }) {
+            for (Symbol symbol : vectorSymbols.intersected(category, spot)) {
+                if (symbol.bounds().contains(center.x, center.y)) {
+                    return true;
+                }
             }
         }
 
