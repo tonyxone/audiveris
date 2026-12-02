@@ -1715,7 +1715,8 @@ public class MeasureRhythm
                             }
 
                             if (measureDuration != null) {
-                                final Rational chEnd = actEnd.plus(ch.getDuration());
+                                final Rational chEnd = shrunkEnd(setChords, slotTime, act, actEnd)
+                                        .plus(ch.getDuration());
                                 if (chEnd.compareTo(measureDuration) > 0) {
                                     logger.debug("Too late ending for {} plus {}", act, ch);
                                     if (!nextList.contains(pair) && !blackList.contains(pair)) {
@@ -2044,6 +2045,39 @@ public class MeasureRhythm
             }
 
             return null;
+        }
+
+        //-----------//
+        // shrunkEnd //
+        //-----------//
+        /**
+         * Report where the active chord ends, once the implicit tuplet that a tuplet chord of
+         * the slot calls for has shrunk its voice.
+         * <p>
+         * In Debussy's first Arabesque, bar 5, the bass eighths that go on after a marked
+         * triplet are an unmarked triplet: the last one ends past the measure until shrunk.
+         *
+         * @param setChords the slot chords whose time is set
+         * @param slotTime  the slot time
+         * @param act       the active chord
+         * @param actEnd    its end time as of now
+         * @return the slot time if a tuplet will make the active voice end there, else actEnd
+         */
+        private Rational shrunkEnd (List<AbstractChordInter> setChords,
+                                    Rational slotTime,
+                                    AbstractChordInter act,
+                                    Rational actEnd)
+        {
+            if (implicitTuplets && !actEnd.equals(slotTime)) {
+                for (AbstractChordInter setCh : setChords) {
+                    if ((setCh.getTupletFactor() != null) && TWO_OVER_THREE.equals(
+                            deltaRatio(setCh, slotTime, act, actEnd))) {
+                        return slotTime;
+                    }
+                }
+            }
+
+            return actEnd;
         }
 
         //------------//
