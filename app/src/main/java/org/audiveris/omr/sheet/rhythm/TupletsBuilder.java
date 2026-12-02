@@ -166,7 +166,41 @@ public class TupletsBuilder
             }
         }
 
+        dropWideSigns();
         separateSharedChords();
+    }
+
+    //---------------//
+    // dropWideSigns //
+    //---------------//
+    /**
+     * When a linked tuplet sign overlaps another linked one much narrower, as a sign whose glyph
+     * took in pieces of the bracket next to one made of the digit alone, the wide one goes:
+     * its center lies off the digit, and it embraces the last chord of the previous tuplet
+     * (Hisaishi's Bygone Days, bar 17).
+     */
+    private void dropWideSigns ()
+    {
+        final List<TupletInter> tuplets = new ArrayList<>(stack.getTuplets());
+
+        for (TupletInter wide : tuplets) {
+            if (wide.isRemoved() || wide.isManual()) {
+                continue;
+            }
+
+            final Rectangle box = wide.getBounds();
+
+            for (TupletInter narrow : tuplets) {
+                if ((narrow != wide) && !narrow.isRemoved() && narrow.getBounds().intersects(box)
+                        && (box.width > (constants.maxWidthRatio.getValue() * narrow.getBounds()
+                                .width))) {
+                    logger.debug("{} wider than {}", wide, narrow);
+                    wide.remove();
+
+                    break;
+                }
+            }
+        }
     }
 
     //----------------------//
@@ -875,6 +909,11 @@ public class TupletsBuilder
     private static class Constants
             extends ConstantSet
     {
+        private final Constant.Ratio maxWidthRatio = new Constant.Ratio(
+                2.0,
+                "Maximum width of a tuplet sign, as a ratio of the width of another sign it"
+                        + " overlaps");
+
         private final Constant.Ratio maxCenterShift = new Constant.Ratio(
                 0.25,
                 "Maximum shift of a tuplet sign from the middle of its chords, as a ratio of their"
