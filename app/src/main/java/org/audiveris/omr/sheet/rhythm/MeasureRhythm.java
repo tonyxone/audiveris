@@ -1377,6 +1377,160 @@ public class MeasureRhythm
             }
         }
 
+        //------------------//
+        // shrinkTripletRun //
+        //------------------//
+        /**
+         * Read as a triplet the run of three equal values that makes a voice longer than another
+         * one since their last synchro, when the voice goes on with plain values before they meet
+         * again, so that the delta ratio is not 3/2.
+         * <p>
+         * In bar 84 of Debussy's second Arabesque, three sixteenths with no "3" printed take the
+         * time of an eighth, before an eighth of their beam group: the voice meets the other hand
+         * 5/4 later than the other hand.
+         * <p>
+         * The run must be the only one: its value is the excess (three values read as two save
+         * one), none of its chords has a tuplet yet, and it starts or ends its beam group with no
+         * other chord of the same value next to it.
+         *
+         * @param setChords the chords of the slot already timed
+         * @param slotTime  the slot time
+         * @param act       the active chord mapped to a rookie of the slot
+         * @param actEnd    the end of the active chord
+         * @return true if a run was shrunk
+         */
+        private boolean shrinkTripletRun (List<AbstractChordInter> setChords,
+                                          Rational slotTime,
+                                          AbstractChordInter act,
+                                          Rational actEnd)
+        {
+            final boolean setLonger = slotTime.compareTo(actEnd) > 0;
+
+            if (setLonger && (setChords.size() != 1)) {
+                return false;
+            }
+
+            final Rational excess = setLonger ? slotTime.minus(actEnd) : actEnd.minus(slotTime);
+            final AbstractChordInter setCh = setChords.isEmpty() ? null : setChords.get(0);
+
+            if (setCh == null) {
+                return false;
+            }
+
+            final AbstractChordInter ref = setLonger ? mapping.ref(setCh) : null;
+            Voice voice = setLonger ? setCh.getVoice() : act.getVoice();
+
+            if ((voice == null) && (ref != null)) {
+                voice = ref.getVoice();
+            }
+
+            final Rational lastSync = lastSynchro(setCh, act);
+
+            if ((voice == null) || (lastSync == null)) {
+                return false;
+            }
+
+            // Chords of the longer voice since the synchro, up to the slot
+            final List<AbstractChordInter> chords = voice.getChords();
+            int limit;
+
+            if (setLonger) {
+                limit = chords.indexOf(setCh);
+
+                if ((limit < 0) && (ref != null)) {
+                    limit = chords.indexOf(ref) + 1;
+                }
+            } else {
+                limit = chords.indexOf(act) + 1;
+            }
+
+            int found = -1;
+
+            for (int i = 0; i + 3 <= limit; i++) {
+                if (isTripletRun(chords, i, lastSync, excess)) {
+                    if (found != -1) {
+                        return false; // Not a single run
+                    }
+
+                    found = i;
+                }
+            }
+
+            if (found == -1) {
+                return false;
+            }
+
+            final AbstractChordInter stop = (found + 3 < chords.size()) ? chords.get(found + 3)
+                    : null;
+            final Rational start = chords.get(found).getTimeOffset();
+            logger.debug("T4 for {} since {}", chords.subList(found, found + 3), start);
+            shrinkVoice(stop, voice, start);
+
+            return true;
+        }
+
+        //--------------//
+        // isTripletRun //
+        //--------------//
+        /**
+         * Tell whether three chords of a voice, from the provided index, are a run of the
+         * provided value with no tuplet, that starts or ends its beam group.
+         */
+        private boolean isTripletRun (List<AbstractChordInter> chords,
+                                      int index,
+                                      Rational lastSync,
+                                      Rational value)
+        {
+            final AbstractChordInter first = chords.get(index);
+            final Rational start = first.getTimeOffset();
+            final BeamGroupInter group = first.getBeamGroup();
+
+            if ((start == null) || (start.compareTo(lastSync) < 0) || (group == null)) {
+                return false;
+            }
+
+            for (int i = index; i < index + 3; i++) {
+                final AbstractChordInter chord = chords.get(i);
+
+                if (chord.hasTuplet() || (chord.getBeamGroup() != group) || !value.equals(chord
+                        .getDurationSansTuplet())) {
+                    return false;
+                }
+            }
+
+            // The run starts or ends a longer beam group, within the measure
+            final List<AbstractChordInter> members = new ArrayList<>();
+
+            for (AbstractChordInter chord : group.getChords()) {
+                if (chord.getMeasure() == measure) {
+                    members.add(chord);
+                }
+            }
+
+            // A group of just the three chords is left to the tuplet generator
+            if (members.size() <= 3) {
+                return false;
+            }
+
+            Collections.sort(members, Inters.byCenterAbscissa);
+
+            final int pos = members.indexOf(first);
+
+            if ((pos < 0) || ((pos != 0) && (pos != members.size() - 3))) {
+                return false;
+            }
+
+            // With no other chord of the same value next to it in the group
+            for (int i : new int[] { pos - 1, pos + 3 }) {
+                if ((i >= 0) && (i < members.size()) && value.equals(members.get(i)
+                        .getDurationSansTuplet())) {
+                    return false;
+                }
+            }
+
+            return true;
+        }
+
         //------------//
         // deltaRatio //
         //------------//
@@ -1751,6 +1905,14 @@ public class MeasureRhythm
                                             final Rational lastSync = lastSynchro(act, setCh);
                                             logger.debug("T3 for {} since {}", act, lastSync);
                                             shrinkVoice(act, null, lastSync);
+                                        } else if (shrinkTripletRun(setChords, slotTime, act, actEnd)) {
+                                            // The voices now meet at the earlier time
+                                            narrow.setTimeOffset(
+                                                    (slotTime.compareTo(actEnd) > 0) ? actEnd
+                                                            : slotTime);
+                                            done = false;
+
+                                            continue Iteration;
                                         } else {
                                             // Discard
                                             if (blackList.contains(pair)) {
