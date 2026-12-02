@@ -123,7 +123,9 @@ public class TupletGenerator
 
         final List<List<AbstractChordInter>> groups = new ArrayList<>();
 
-        Rational nextTime = Rational.ZERO;
+        // Groups start with the voice, which may start after the measure start
+        final Rational start = voice.getChords().get(0).getTimeOffset();
+        Rational nextTime = (start != null) ? start : Rational.ZERO;
         List<AbstractChordInter> currentGroup = null;
 
         for (AbstractChordInter ch : voice.getChords()) {
@@ -225,7 +227,20 @@ public class TupletGenerator
             final List<AbstractChordInter> chords = voice.getChords();
             final Rational start = chords.get(0).getTimeOffset();
 
+            if (start == null) {
+                continue;
+            }
+
             if (!Rational.ZERO.equals(start)) {
+                if (isLateTripletVoice(voice, start, expected)) {
+                    if (created == null) {
+                        created = new ArrayList<>();
+                    }
+
+                    created.addAll(forceTuplets(voice));
+                    logger.debug("{} {} rechecked with implicit tuplets from {}", measure, voice, start);
+                }
+
                 continue;
             }
 
@@ -471,6 +486,54 @@ public class TupletGenerator
     }
 
     //--------------//
+    // getBeatValue //
+    //--------------//
+    /**
+     * The beat value of the time signature if available, otherwise a quarter.
+     *
+     * @return the beat value
+     */
+    private Rational getBeatValue ()
+    {
+        final AbstractTimeInter timeSig = measure.getStack().getCurrentTimeSignature();
+
+        return (timeSig != null) ? timeSig.getBeatValue() : ONE_OVER_FOUR;
+    }
+
+    //--------------------//
+    // isLateTripletVoice //
+    //--------------------//
+    /**
+     * Check whether a voice starting after the measure start is a run of triplets to the
+     * measure end.
+     * <p>
+     * A triplet group beamed across staves, as in bar 26 of Debussy's first Arabesque, starts a
+     * voice that goes on with a tied note on its own staff, while the run of triplets that
+     * follows the group on the other staff starts a voice of its own after the measure start.
+     * Read without tuplets, such a run starts on a beat of triplets (one beat and a half of
+     * plain values) and ends one half beyond the measure end, as a whole voice of triplets.
+     *
+     * @param voice    the voice to check
+     * @param start    the voice start, read without implicit tuplets
+     * @param expected the measure expected duration
+     * @return true if the voice should be read as triplets
+     */
+    private boolean isLateTripletVoice (Voice voice,
+                                        Rational start,
+                                        Rational expected)
+    {
+        final Rational rawBeat = getBeatValue().times(THREE_OVER_TWO);
+
+        if (start.divides(rawBeat).den != 1) {
+            return false;
+        }
+
+        final Rational stop = start.plus(voice.getDurationSansTuplet());
+
+        return stop.divides(expected).equals(THREE_OVER_TWO);
+    }
+
+    //--------------//
     // forceTuplets //
     //--------------//
     /**
@@ -481,15 +544,7 @@ public class TupletGenerator
      */
     private List<TupletInter> forceTuplets (Voice voice)
     {
-        // Use the time signature if available, otherwise assume 4 beats
-        final AbstractTimeInter timeSig = measure.getStack().getCurrentTimeSignature();
-        final Rational duration;
-
-        if (timeSig != null) {
-            duration = timeSig.getBeatValue();
-        } else {
-            duration = ONE_OVER_FOUR;
-        }
+        final Rational duration = getBeatValue();
 
         // Group chords by duration
         List<List<AbstractChordInter>> groups = buildGroups(voice, duration);
