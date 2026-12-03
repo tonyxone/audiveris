@@ -1909,6 +1909,8 @@ public class OctaveShiftInter
      * Report the abscissa where the line of an octave sign ends: its dashes, dots or solid
      * run, on the row where a thin horizontal line follows the value, with gaps no wider
      * than between dashes or across a note that crosses it, up to its end hook if any.
+     * A slur lying along or close to the line hides it for a while: columns inked on the
+     * line row count as hidden line rather than as a gap, up to a limit.
      *
      * @param buf       the binary image
      * @param box       the value glyph bounds
@@ -1929,6 +1931,7 @@ public class OctaveShiftInter
         final int height = buf.getHeight();
         final int clearance = Math.max(2, interline / 4);
         final int maxGap = 2 * interline;
+        final int maxCovered = 6 * interline;
         final int minRun = Math.max(2, interline / 3);
         final int x1 = box.x + box.width;
         Integer best = null;
@@ -1940,11 +1943,12 @@ public class OctaveShiftInter
 
             int last = -1;
             int gap = 0;
+            int covered = 0; // Columns since last line pixel where ink lies on the line row
             int run = 0;
             int hook = -1; // A hook ends the line, unless the line goes on right after it
             boolean lineSeen = false; // Before any line, a tall stem is a letter, as in "8va"
 
-            for (int c = x1; c < width && gap <= maxGap; c++) {
+            for (int c = x1; c < width && gap <= maxGap && covered <= maxCovered; c++) {
                 final boolean core = buf.get(c, r - 1) == 0 || buf.get(c, r) == 0
                         || buf.get(c, r + 1) == 0;
                 final boolean clear = buf.get(c, r - clearance - 1) != 0
@@ -1966,11 +1970,16 @@ public class OctaveShiftInter
                         hook = -1;
                         last = c;
                         gap = 0;
+                        covered = 0;
                     }
                 } else if (core && lineSeen && (hook < 0)
                         && isHook(buf, c, r, clearance, interline)) {
                     last = c;
                     hook = c;
+                } else if (core && (last >= 0) && (hook < 0)) {
+                    // Line ink crowded by a nearby slur, or hidden under it
+                    covered++;
+                    gap = 0;
                 } else if (last >= 0 || c - x1 > maxGap) {
                     gap++;
                 }
