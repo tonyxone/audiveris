@@ -1329,6 +1329,28 @@ public abstract class VectorChecker
                                             Shape shape,
                                             Collection<Rectangle> known)
     {
+        return missedGlyphs(system, shape, known, false);
+    }
+
+    /**
+     * Report a glyph for each symbol of a shape the PDF draws in a system where the image
+     * analysis found no candidate.
+     * <p>
+     * With byCenter, a drawn symbol is found only when a candidate covers its center: the
+     * accidentals of a chord stand in columns where the long stems of a natural overlap the one
+     * above or below it, and a natural read there must not hide the other one.
+     *
+     * @param system   the system to process
+     * @param shape    the shape of symbol
+     * @param known    the bounds of candidates already found
+     * @param byCenter true to require a candidate on the center of the drawn symbol
+     * @return the glyphs of the missed symbols
+     */
+    public static List<Glyph> missedGlyphs (SystemInfo system,
+                                            Shape shape,
+                                            Collection<Rectangle> known,
+                                            boolean byCenter)
+    {
         final Sheet sheet = system.getSheet();
         final VectorSymbols vectorSymbols = VectorSymbols.of(sheet);
         final Kind kind = kindOf(shape);
@@ -1350,7 +1372,9 @@ public abstract class VectorChecker
 
             final Rectangle roi = symbol.bounds().getBounds().intersection(image);
 
-            if (roi.isEmpty() || known.stream().anyMatch(box -> box.intersects(roi))) {
+            if (roi.isEmpty() || known.stream().anyMatch(box -> byCenter ? box.contains(
+                    roi.getCenterX(),
+                    roi.getCenterY()) : box.intersects(roi))) {
                 continue;
             }
 
