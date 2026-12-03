@@ -182,6 +182,24 @@ public class ClumpPruner
                 SlurHeadLink rightLink = selected.links.get(RIGHT);
                 HeadInter rightHead = (rightLink != null) ? (HeadInter) rightLink.partner : null;
 
+                if ((leftHead != null) && (rightHead != null)
+                        && (leftHead.getIntegerPitch() != rightHead.getIntegerPitch())) {
+                    // A slur ending within a chord may tie an inner head of it
+                    final HeadInter rightTwin = innerTwin(selected.slur, rightHead, leftHead, RIGHT);
+
+                    if (rightTwin != null) {
+                        rightLink.partner = rightTwin;
+                        rightHead = rightTwin;
+                    } else {
+                        final HeadInter leftTwin = innerTwin(selected.slur, leftHead, rightHead, LEFT);
+
+                        if (leftTwin != null) {
+                            leftLink.partner = leftTwin;
+                            leftHead = leftTwin;
+                        }
+                    }
+                }
+
                 if ((leftHead != null) && (rightHead != null)) {
                     final HeadInter leftMirror = (HeadInter) leftHead.getMirror();
                     final HeadInter rightMirror = (HeadInter) rightHead.getMirror();
@@ -223,6 +241,67 @@ public class ClumpPruner
      * @param entry the SlurEntry to modify
      * @param side  the side to selectSlur
      */
+    //-----------//
+    // innerTwin //
+    //-----------//
+    /**
+     * Report the head of the chord linked on one slur side, which has the pitch of the head
+     * linked on the other side, when the slur end lies within the chord and next to it.
+     * <p>
+     * A phrasing slur ends beyond the outer head of a chord, while a slur ending between its
+     * heads ties one of them. Its end may slant closer to the head above or below (Appassionata
+     * finale bars 336-357: the short tie from a sixteenth into the next chord took its top note,
+     * so the tied note was played again in every bar).
+     *
+     * @param slur  the slur
+     * @param head  the head linked on this side
+     * @param other the head linked on the other side
+     * @param side  this side
+     * @return the head to tie, or null
+     */
+    private static HeadInter innerTwin (SlurInter slur,
+                                        HeadInter head,
+                                        HeadInter other,
+                                        HorizontalSide side)
+    {
+        final HeadChordInter chord = head.getChord();
+
+        if ((chord == null) || (chord.getNotes().size() < 2)) {
+            return null;
+        }
+
+        final java.awt.geom.CubicCurve2D curve = slur.getCurve();
+        final boolean firstLeft = curve.getX1() <= curve.getX2();
+        final java.awt.geom.Point2D end = ((side == LEFT) == firstLeft) ? curve.getP1()
+                : curve.getP2();
+
+        // Outer head on the slur side
+        double outerY = slur.isAbove() ? Double.MAX_VALUE : -Double.MAX_VALUE;
+
+        for (Inter note : chord.getNotes()) {
+            final double y = note.getCenter2D().getY();
+            outerY = slur.isAbove() ? Math.min(outerY, y) : Math.max(outerY, y);
+        }
+
+        if (slur.isAbove() ? (end.getY() <= outerY) : (end.getY() >= outerY)) {
+            return null; // Slur ends beyond the chord
+        }
+
+        final double interline = head.getStaff().getSpecificInterline();
+
+        for (Inter note : chord.getNotes()) {
+            final HeadInter h = (HeadInter) note;
+
+            if ((h != head) && (h.getStaff() == other.getStaff())
+                    && (h.getIntegerPitch() == other.getIntegerPitch())
+                    && (Math.abs(h.getCenter2D().getY() - end.getY()) <= interline)) {
+                return h;
+            }
+        }
+
+        return null;
+    }
+
     private void switchMirrorHead (SlurEntry entry,
                                    HorizontalSide side)
     {
