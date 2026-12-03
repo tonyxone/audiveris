@@ -187,6 +187,7 @@ public class VectorSymbols
         emmentaler(Kind.MORDENT, "scripts.mordent");
         emmentaler(Kind.TURN, "scripts.turn");
         emmentaler(Kind.TURN_INVERTED, "scripts.reverseturn");
+        emmentaler(Kind.PARENTHESIS, "accidentals.leftparen", "accidentals.rightparen");
 
         final String[] digits = {
                 "zero", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine"};
@@ -250,6 +251,7 @@ public class VectorSymbols
         smufl(Kind.TURN_INVERTED, 0xE568);
         smufl(Kind.PRALL, 0xE56C);
         smufl(Kind.MORDENT, 0xE56D);
+        smufl(Kind.PARENTHESIS, 0xE0F5, 0xE0F6, 0xE26A, 0xE26B);
 
         // The augmentation dot of MuseScore 2 is a glyph of its own, unlike its staccato
         oldMScore(Kind.HEAD_WHOLE, 0xE12B);
@@ -269,6 +271,7 @@ public class VectorSymbols
         oldMScore(Kind.REST_16TH, 0xE10A);
         oldMScore(Kind.REST_32ND, 0xE10B);
         oldMScore(Kind.FERMATA, 0xE158, 0xE159);
+        oldMScore(Kind.PARENTHESIS, 0xE11D, 0xE11E);
 
         // The Sonata layout draws the augmentation dot and the staccato with one glyph: '.'
         SONATA.put(0xCF, Kind.HEAD_BLACK);
@@ -305,7 +308,8 @@ public class VectorSymbols
         FERMATA,
         ARTICULATION,
         DYNAMICS,
-        PEDAL;
+        PEDAL,
+        PARENTHESIS;
     }
 
     /** The symbols we read. */
@@ -382,7 +386,9 @@ public class VectorSymbols
         DYNAMIC_Z(Category.DYNAMICS),
         /** The "Ped." and the asterisk of a piano pedal. */
         PEDAL_DOWN(Category.PEDAL),
-        PEDAL_UP(Category.PEDAL);
+        PEDAL_UP(Category.PEDAL),
+        /** A parenthesis around a head or an accidental. */
+        PARENTHESIS(Category.PARENTHESIS);
 
         /** The letters of the dynamic kinds, in their order. */
         private static final String DYNAMIC_LETTERS = "pmfrsz";
