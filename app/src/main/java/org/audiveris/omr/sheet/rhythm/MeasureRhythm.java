@@ -58,6 +58,7 @@ import org.slf4j.LoggerFactory;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.Collections;
+import java.util.HashSet;
 import java.util.Iterator;
 import java.util.LinkedHashSet;
 import java.util.List;
@@ -126,6 +127,9 @@ public class MeasureRhythm
 
     /** Groups of chords to read as implicit tuplets from the start. */
     private final List<List<AbstractChordInter>> forcedGroups;
+
+    /** Whether a leftovers timing gave a chord the time of a chord timed after it. */
+    private boolean timedLate;
 
     //~ Constructors -------------------------------------------------------------------------------
 
@@ -336,6 +340,13 @@ public class MeasureRhythm
         for (AbstractChordInter ch : measure.getStandardChords()) {
             ok &= (ch.getVoice() != null);
             ok &= (ch.getTimeOffset() != null);
+        }
+
+        // A chord mapped after a chord still without time made the measure abnormal, but the
+        // leftover chords may all have got their time since, some only from a chord timed after
+        // them
+        if (ok && timedLate) {
+            measure.setAbnormal(false);
         }
 
         // Check measure duration for every voice
@@ -859,30 +870,51 @@ public class MeasureRhythm
 
         timeWholeVoices(untimed, expected);
 
-        for (AbstractChordInter chord : untimed) {
-            final Rational dur = chord.getDuration();
+        // A chord timed in a sweep may give its time to one met before it in that sweep, as the
+        // tied note that continues a triplet group beamed across staves to the first chord of the
+        // run on the other staff, in its very column (Debussy's first Arabesque, bar 26).
+        // Each chord is timed once: pushing a time through a beam group whose first chord has no
+        // time yet takes the time back
+        final Set<AbstractChordInter> timed = new HashSet<>();
+        boolean progress;
+        int sweep = 0;
 
-            if ((dur == null) || (dur.compareTo(ZERO) <= 0) || (chord.getTimeOffset() != null)) {
-                continue;
-            }
+        do {
+            progress = false;
+            sweep++;
 
-            final AbstractChordInter prev = chord.getVoice().getChordBefore(chord);
-            Rational time = null;
+            for (AbstractChordInter chord : untimed) {
+                final Rational dur = chord.getDuration();
 
-            if (prev != null) {
-                if (prev.getTimeOffset() != null) {
-                    time = prev.getEndTime();
+                if ((dur == null) || (dur.compareTo(ZERO) <= 0) || (chord.getTimeOffset() != null)
+                        || timed.contains(chord)) {
+                    continue;
                 }
-            } else {
-                time = timeFromAbscissa(chord, dur, expected);
-            }
 
-            if ((time != null) && ((expected == null) || (time.plus(dur).compareTo(expected)
-                    <= 0))) {
-                logger.debug("{} {} timed at {}", measure, chord, time);
-                chord.setAndPushTime(time);
+                final AbstractChordInter prev = chord.getVoice().getChordBefore(chord);
+                Rational time = null;
+
+                if (prev != null) {
+                    if (prev.getTimeOffset() != null) {
+                        time = prev.getEndTime();
+                    }
+                } else {
+                    time = timeFromAbscissa(chord, dur, expected);
+                }
+
+                if ((time != null) && ((expected == null) || (time.plus(dur).compareTo(expected)
+                        <= 0))) {
+                    logger.debug("{} {} timed at {}", measure, chord, time);
+                    chord.setAndPushTime(time);
+                    timed.add(chord);
+                    progress = true;
+
+                    if (sweep > 1) {
+                        timedLate = true;
+                    }
+                }
             }
-        }
+        } while (progress);
     }
 
     //-----------------//
