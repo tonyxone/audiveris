@@ -50,6 +50,7 @@ import org.audiveris.omr.sig.inter.HeadInter;
 import org.audiveris.omr.sig.inter.Inter;
 import org.audiveris.omr.sig.inter.KeyAlterInter;
 import org.audiveris.omr.sig.inter.RestInter;
+import org.audiveris.omr.sig.inter.SlurInter;
 import org.audiveris.omr.sig.relation.Exclusion;
 import org.audiveris.omr.sig.relation.NoExclusion;
 import org.audiveris.omr.util.HorizontalSide;
@@ -241,24 +242,23 @@ public abstract class VectorChecker
                 continue;
             }
 
+            // A rest drawn where it was read, of its very kind, is there, though a system with
+            // few rests and one false reading does not trust the category: the two quarter rests
+            // of page 2 of Debussy's first Arabesque, read weak, were purged
+            if (!trusted && (category == Category.REST)) {
+                confirm(good);
+                drawn.addAll(good);
+                nConfirmed += good.size();
+
+                continue;
+            }
+
             if (!trusted) {
                 continue;
             }
 
             bad.addAll(confused.getOrDefault(category, Collections.emptyList()));
-
-            for (Inter inter : good) {
-                inter.setGrade(Math.max(inter.getGrade(), Grades.intrinsicRatio));
-
-                // A rest chord got its grade from the rest as first read: as weak as it was,
-                // the chord would be purged, and the drawn rest with it
-                if ((inter instanceof RestInter rest) && (rest.getChord() != null)) {
-                    final Double chordGrade = rest.getChord().getGrade();
-                    rest.getChord().setGrade((chordGrade == null) ? Grades.intrinsicRatio
-                            : Math.max(chordGrade, Grades.intrinsicRatio));
-                }
-            }
-
+            confirm(good);
             drawn.addAll(good);
 
             for (Inter inter : bad) {
@@ -274,9 +274,33 @@ public abstract class VectorChecker
         }
 
         keepDrawnOverlaps(drawn);
+        keepDrawnRestsUnderSlurs(system, drawn);
 
         logger.debug("S#{} vector check: {} confirmed, {} removed", system.getId(), nConfirmed,
                 nRemoved);
+    }
+
+    //---------//
+    // confirm //
+    //---------//
+    /**
+     * Raise the grade of recognized symbols the PDF draws.
+     *
+     * @param good the symbols drawn
+     */
+    private static void confirm (List<Inter> good)
+    {
+        for (Inter inter : good) {
+            inter.setGrade(Math.max(inter.getGrade(), Grades.intrinsicRatio));
+
+            // A rest chord got its grade from the rest as first read: as weak as it was,
+            // the chord would be purged, and the drawn rest with it
+            if ((inter instanceof RestInter rest) && (rest.getChord() != null)) {
+                final Double chordGrade = rest.getChord().getGrade();
+                rest.getChord().setGrade((chordGrade == null) ? Grades.intrinsicRatio
+                        : Math.max(chordGrade, Grades.intrinsicRatio));
+            }
+        }
     }
 
     //-------------------//
@@ -308,6 +332,58 @@ public abstract class VectorChecker
 
                 if (!sig.containsEdge(inter, other) && !sig.containsEdge(other, inter)) {
                     sig.addEdge(inter, other, new NoExclusion());
+                }
+            }
+        }
+    }
+
+    //--------------------------//
+    // keepDrawnRestsUnderSlurs //
+    //--------------------------//
+    /**
+     * A rest the PDF draws is not excluded by a slur that overlaps it.
+     * <p>
+     * A slur linked to notes gets a contextual grade a lone rest cannot match, so the rest
+     * would lose. The slur may be a real one passing over the rest, or a false one read on
+     * the hooks of rests close to flags, as in the bar of 16th rests of page 5 of Liszt's La
+     * Campanella: either way, the notes after the rest would start early.
+     *
+     * @param system the system to process
+     * @param drawn  the recognized symbols the PDF draws
+     */
+    private static void keepDrawnRestsUnderSlurs (SystemInfo system,
+                                                  List<Inter> drawn)
+    {
+        final var sig = system.getSig();
+        final List<Inter> slurs = sig.inters(SlurInter.class);
+
+        for (Inter rest : drawn) {
+            if (!(rest instanceof RestInter)) {
+                continue;
+            }
+
+            final List<Inter> members = new ArrayList<>();
+            members.add(rest);
+
+            if (((RestInter) rest).getChord() != null) {
+                members.add(((RestInter) rest).getChord());
+            }
+
+            for (Inter slur : slurs) {
+                if (slur.isRemoved() || !slur.getBounds().intersects(rest.getBounds())) {
+                    continue;
+                }
+
+                for (Inter member : members) {
+                    Exclusion exclusion;
+
+                    while ((exclusion = sig.getExclusion(member, slur)) != null) {
+                        sig.removeEdge(exclusion);
+                    }
+
+                    if (!sig.containsEdge(member, slur) && !sig.containsEdge(slur, member)) {
+                        sig.addEdge(member, slur, new NoExclusion());
+                    }
                 }
             }
         }
@@ -1593,6 +1669,8 @@ public abstract class VectorChecker
                     inter.remove();
                 }
             }
+
+            removeSlursInSymbols(system, vectorSymbols);
         }
 
         final List<Inter> inters = new ArrayList<>();
@@ -1604,6 +1682,55 @@ public abstract class VectorChecker
         inters.addAll(system.getSig().inters(FermataInter.class));
         inters.addAll(system.getSig().inters(FlagInter.class));
         check(system, inters);
+    }
+
+    //----------------------//
+    // removeSlursInSymbols //
+    //----------------------//
+    /**
+     * Remove the slurs that lie within a rest, an accidental, a clef, a flag or a dynamics
+     * sign the PDF draws.
+     * <p>
+     * The hook of an eighth or 16th rest, or the bowl of a flat, may be read as a tiny slur.
+     * Linked to a nearby head, that slur wins over the symbol: the rest is lost and the notes
+     * that follow it start early, as in bar 30 of Liszt's third Liebestraum, or the trailing
+     * rests of Für Elise are dropped.
+     *
+     * @param system        the system to process
+     * @param vectorSymbols the symbols drawn by the PDF
+     */
+    private static void removeSlursInSymbols (SystemInfo system,
+                                              VectorSymbols vectorSymbols)
+    {
+        final double margin = system.getSheet().getScale().toPixelsDouble(
+                constants.slurWidthMargin);
+
+        for (Inter inter : system.getSig().inters(SlurInter.class)) {
+            final Rectangle box = inter.getBounds();
+            final Point2D center = new Point2D.Double(box.getCenterX(), box.getCenterY());
+
+            for (Category category : new Category[] {
+                    Category.REST,
+                    Category.ACCIDENTAL,
+                    Category.CLEF,
+                    Category.FLAG,
+                    Category.DYNAMICS }) {
+                final boolean inside = vectorSymbols.intersected(category, box).stream().anyMatch(
+                        symbol -> symbol.bounds().contains(center) && (box.width <= (symbol
+                                .bounds().getWidth() + margin)));
+
+                if (inside) {
+                    if (inter.isVip()) {
+                        logger.info("VIP {} lies in a drawn {}", inter, category);
+                    }
+
+                    logger.debug("{} lies in a drawn {}", inter, category);
+                    inter.remove();
+
+                    break;
+                }
+            }
+        }
     }
 
     //--------//
@@ -1730,6 +1857,10 @@ public abstract class VectorChecker
                 "chords",
                 4,
                 "Maximum count of chords in a group of grace notes the PDF draws small");
+
+        private final Scale.Fraction slurWidthMargin = new Scale.Fraction(
+                0.25,
+                "Maximum excess width of a slur over a drawn symbol it lies in");
 
         private final Constant.Ratio minAgreement = new Constant.Ratio(
                 0.7,
