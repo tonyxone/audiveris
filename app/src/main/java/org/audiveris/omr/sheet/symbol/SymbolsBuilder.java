@@ -499,14 +499,15 @@ public class SymbolsBuilder
      * voice, as the quarter rests under the half notes of Liszt's first Consolation, may be
      * taken in a glyph of its own with it: the notes that follow then start a beat early, and
      * the rhythm comes out wrong.
+     * <p>
+     * Only a rest read of the drawn shape counts as read there. A 16th rest drawn right under a
+     * beam, as in the left hand of bar 200 of Liszt's second Ballade, has its lower hook
+     * clipped and is read as an eighth rest: the vector check later removes that rest, and the
+     * drawn one must be there to take its place.
      */
     private void addDrawnRests ()
     {
-        final List<Rectangle> known = new ArrayList<>();
-
-        for (Inter rest : system.getSig().inters(RestInter.class)) {
-            known.add(rest.getBounds());
-        }
+        final List<Inter> rests = system.getSig().inters(RestInter.class);
 
         for (Shape shape : new Shape[] {
                 Shape.WHOLE_REST,
@@ -516,6 +517,14 @@ public class SymbolsBuilder
                 Shape.ONE_16TH_REST,
                 Shape.ONE_32ND_REST,
                 Shape.ONE_64TH_REST }) {
+            final List<Rectangle> known = new ArrayList<>();
+
+            for (Inter rest : rests) {
+                if (rest.getShape() == shape) {
+                    known.add(rest.getBounds());
+                }
+            }
+
             for (Glyph glyph : VectorChecker.missedGlyphs(system, shape, known)) {
                 final Staff staff = system.getClosestStaff(glyph.getCenter2D());
 

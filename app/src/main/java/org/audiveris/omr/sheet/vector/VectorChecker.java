@@ -40,6 +40,7 @@ import org.audiveris.omr.sheet.SystemInfo;
 import org.audiveris.omr.sheet.vector.VectorSymbols.Category;
 import org.audiveris.omr.sheet.vector.VectorSymbols.Kind;
 import org.audiveris.omr.sheet.vector.VectorSymbols.Symbol;
+import org.audiveris.omr.sig.inter.AbstractBeamInter;
 import org.audiveris.omr.sig.inter.AlterInter;
 import org.audiveris.omr.sig.inter.ArticulationInter;
 import org.audiveris.omr.sig.inter.AugmentationDotInter;
@@ -274,7 +275,7 @@ public abstract class VectorChecker
         }
 
         keepDrawnOverlaps(drawn);
-        keepDrawnRestsUnderSlurs(system, drawn);
+        keepDrawnRestsUnderSlursAndBeams(system, drawn);
 
         logger.debug("S#{} vector check: {} confirmed, {} removed", system.getId(), nConfirmed,
                 nRemoved);
@@ -337,25 +338,30 @@ public abstract class VectorChecker
         }
     }
 
-    //--------------------------//
-    // keepDrawnRestsUnderSlurs //
-    //--------------------------//
+    //----------------------------------//
+    // keepDrawnRestsUnderSlursAndBeams //
+    //----------------------------------//
     /**
-     * A rest the PDF draws is not excluded by a slur that overlaps it.
+     * A rest the PDF draws is not excluded by a slur or a beam that overlaps it.
      * <p>
      * A slur linked to notes gets a contextual grade a lone rest cannot match, so the rest
      * would lose. The slur may be a real one passing over the rest, or a false one read on
      * the hooks of rests close to flags, as in the bar of 16th rests of page 5 of Liszt's La
      * Campanella: either way, the notes after the rest would start early.
+     * <p>
+     * A beam linked to its stems wins the same way over a rest drawn right under it, as the
+     * 16th rests between the beamed notes of the left hand in bar 200 of Liszt's second
+     * Ballade: the notes of that voice then follow one another with no rest between.
      *
      * @param system the system to process
      * @param drawn  the recognized symbols the PDF draws
      */
-    private static void keepDrawnRestsUnderSlurs (SystemInfo system,
-                                                  List<Inter> drawn)
+    private static void keepDrawnRestsUnderSlursAndBeams (SystemInfo system,
+                                                          List<Inter> drawn)
     {
         final var sig = system.getSig();
-        final List<Inter> slurs = sig.inters(SlurInter.class);
+        final List<Inter> covers = sig.inters(new Class[] { SlurInter.class,
+                AbstractBeamInter.class });
 
         for (Inter rest : drawn) {
             if (!(rest instanceof RestInter)) {
@@ -369,20 +375,20 @@ public abstract class VectorChecker
                 members.add(((RestInter) rest).getChord());
             }
 
-            for (Inter slur : slurs) {
-                if (slur.isRemoved() || !slur.getBounds().intersects(rest.getBounds())) {
+            for (Inter cover : covers) {
+                if (cover.isRemoved() || !cover.getBounds().intersects(rest.getBounds())) {
                     continue;
                 }
 
                 for (Inter member : members) {
                     Exclusion exclusion;
 
-                    while ((exclusion = sig.getExclusion(member, slur)) != null) {
+                    while ((exclusion = sig.getExclusion(member, cover)) != null) {
                         sig.removeEdge(exclusion);
                     }
 
-                    if (!sig.containsEdge(member, slur) && !sig.containsEdge(slur, member)) {
-                        sig.addEdge(member, slur, new NoExclusion());
+                    if (!sig.containsEdge(member, cover) && !sig.containsEdge(cover, member)) {
+                        sig.addEdge(member, cover, new NoExclusion());
                     }
                 }
             }
