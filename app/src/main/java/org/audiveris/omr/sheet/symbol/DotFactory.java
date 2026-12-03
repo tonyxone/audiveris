@@ -664,14 +664,14 @@ public class DotFactory
         final Glyph glyph = dot.getGlyph();
         final AugmentationDotInter aug = new AugmentationDotInter(glyph, grade);
 
-        final List<Link> links = new ArrayList<>();
         final int profile = system.getProfile();
-        final Link headLink = aug.lookupHeadLink(
-                interFactory.getSystemHeadChords(),
-                system,
-                profile);
-        links.addAll(aug.sharedHeadLinks(headLink, system));
-        links.addAll(aug.lookupRestLinks(interFactory.getSystemRests(), system, profile));
+        List<Link> links = lookupNoteLinks(aug, profile);
+
+        if (links.isEmpty() && VectorChecker.isDrawn(system.getSheet(), aug)) {
+            // The PDF draws an augmentation dot there, set further off its note than usual:
+            // a full space above a head in the next space, or after a displaced head
+            links = lookupNoteLinks(aug, profile + 1);
+        }
 
         if (!links.isEmpty()) {
             sig.addVertex(aug);
@@ -681,6 +681,30 @@ public class DotFactory
                 link.applyTo(aug);
             }
         }
+    }
+
+    //-----------------//
+    // lookupNoteLinks //
+    //-----------------//
+    /**
+     * Look for the head (and the heads sharing it) or the rest an augmentation dot may augment.
+     *
+     * @param aug     the candidate augmentation dot
+     * @param profile the level of leniency
+     * @return the links found, perhaps empty
+     */
+    private List<Link> lookupNoteLinks (AugmentationDotInter aug,
+                                        int profile)
+    {
+        final List<Link> links = new ArrayList<>();
+        final Link headLink = aug.lookupHeadLink(
+                interFactory.getSystemHeadChords(),
+                system,
+                profile);
+        links.addAll(aug.sharedHeadLinks(headLink, system));
+        links.addAll(aug.lookupRestLinks(interFactory.getSystemRests(), system, profile));
+
+        return links;
     }
 
     //------------------//
