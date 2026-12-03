@@ -70,6 +70,7 @@ import java.util.Collection;
 import java.util.Collections;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 
 /**
  * Class <code>SymbolsLinker</code> defines final relations between certain symbols.
@@ -557,14 +558,37 @@ public class SymbolsLinker
             }
         }
 
-        // The farthest accidentals of a chord with many make columns too far from its heads
+        // The farthest accidentals of a chord with many make columns too far from its heads.
+        // Linked to a head of another pitch only, as the flat of the A flat in a chord of bar 91
+        // of Beethoven's last sonata, taken by the B displaced left of the chord, an accidental
+        // gets the head of its pitch past its column, if any.
         final List<Inter> alters = sig.inters(AlterInter.class);
 
         for (Inter inter : alters) {
-            if (!(inter instanceof KeyAlterInter) && !sig.hasRelation(inter, AlterHeadRelation.class)
-                    && VectorChecker.isDrawn(inter)) {
-                for (Link link : ((AlterInter) inter).searchLinksPast(system, alters)) {
-                    link.applyTo(inter);
+            if ((inter instanceof KeyAlterInter) || !VectorChecker.isDrawn(inter)) {
+                continue;
+            }
+
+            final AlterInter alter = (AlterInter) inter;
+            final Set<Relation> rels = sig.getRelations(alter, AlterHeadRelation.class);
+
+            if (rels.isEmpty()) {
+                for (Link link : alter.searchLinksPast(system, alters)) {
+                    link.applyTo(alter);
+                }
+            } else if (rels.stream().noneMatch(rel -> alter.isOnPitch(sig.getOppositeInter(alter,
+                    rel)))) {
+                final Collection<Link> links = alter.searchLinksPast(system, alters);
+
+                if (!links.isEmpty() && links.stream().allMatch(link -> alter.isOnPitch(
+                        link.partner))) {
+                    for (Relation rel : rels) {
+                        sig.removeEdge(rel);
+                    }
+
+                    for (Link link : links) {
+                        link.applyTo(alter);
+                    }
                 }
             }
         }

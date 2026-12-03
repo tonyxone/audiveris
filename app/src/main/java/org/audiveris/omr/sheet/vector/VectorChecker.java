@@ -1405,7 +1405,133 @@ public abstract class VectorChecker
         // heads to be trusted, and a font whose drawn heads lie off the read ones, as the one of
         // Bach's first Invention, would then remove the well read heads
         removeVoidGhosts(system);
+        moveHeadsOntoDrawn(system);
         preferDrawnPitches(system);
+    }
+
+    //--------------------//
+    // moveHeadsOntoDrawn //
+    //--------------------//
+    /**
+     * On a page of a known font, move onto a drawn head the head read about a step off it,
+     * when no head is read right on it.
+     * <p>
+     * A head with an accidental close on its left, high above the staff among ledgers, may
+     * match its template only a few pixels lower than it is drawn, as the E flat after the E
+     * natural in bar 163 of Chopin's first Ballade: its pitch then rounds to the step below,
+     * a D flat, and the D that follows gets the flat as well.
+     * <p>
+     * Of the heads, of the drawn kind and size, that lie about a step above or below a drawn
+     * head, the best one is moved. This is done only where most drawn heads are read right on,
+     * so that a font whose heads lie off the read ones does not move the heads at all.
+     *
+     * @param system the system to process
+     */
+    private static void moveHeadsOntoDrawn (SystemInfo system)
+    {
+        final Sheet sheet = system.getSheet();
+        final VectorSymbols vectorSymbols = VectorSymbols.of(sheet);
+
+        if (vectorSymbols.isEmpty() || !vectorSymbols.isKnownFont()) {
+            return;
+        }
+
+        final Scale scale = sheet.getScale();
+        final double margin = scale.toPixelsDouble(constants.centerMargin);
+        final double maxShift = scale.toPixelsDouble(constants.maxHeadShift);
+        final List<Inter> heads = system.getSig().inters(HeadInter.class);
+
+        // Drawn heads read right on, and the best head a step off each of the others
+        int nDrawn = 0;
+        int nRead = 0;
+        final Map<Symbol, Inter> moves = new LinkedHashMap<>();
+
+        for (Symbol symbol : vectorSymbols.intersected(Category.HEAD, system.getBounds())) {
+            final Rectangle2D b = symbol.bounds();
+
+            if (!system.getArea().contains(b.getCenterX(), b.getCenterY())) {
+                continue;
+            }
+
+            nDrawn++;
+
+            if (isReadOn(symbol, heads, margin)) {
+                nRead++;
+
+                continue;
+            }
+
+            final Rectangle2D spot = new Rectangle2D.Double(
+                    b.getCenterX() - margin,
+                    b.getCenterY() - maxShift,
+                    2 * margin,
+                    2 * maxShift);
+
+            for (Inter head : heads) {
+                if (head.isRemoved() || (kindOf(head) != symbol.kind()) || !sizeFits(head,
+                        symbol) || !spot.contains(head.getCenter2D())) {
+                    continue;
+                }
+
+                final Inter other = moves.get(symbol);
+
+                if ((other == null) || (head.getGrade() > other.getGrade())) {
+                    moves.put(symbol, head);
+                }
+            }
+        }
+
+        if ((nDrawn == 0) || (nRead < (constants.minAgreement.getValue() * nDrawn))) {
+            return;
+        }
+
+        final Set<Inter> moved = new LinkedHashSet<>();
+
+        for (Map.Entry<Symbol, Inter> entry : moves.entrySet()) {
+            final Inter head = entry.getValue();
+
+            if (!moved.add(head) || isDrawn(vectorSymbols, head, kindOf(head), margin)) {
+                continue; // Already moved, or right on another drawn head
+            }
+
+            final Rectangle2D b = entry.getKey().bounds();
+            final Rectangle box = head.getBounds();
+            box.translate(
+                    (int) Math.rint(b.getCenterX() - box.getCenterX()),
+                    (int) Math.rint(b.getCenterY() - box.getCenterY()));
+
+            if (head.isVip()) {
+                logger.info("VIP {} moved onto drawn head at {}", head, box);
+            }
+
+            logger.debug("{} moved onto drawn head at {}", head, box);
+            head.setBounds(box);
+        }
+    }
+
+    //----------//
+    // isReadOn //
+    //----------//
+    /**
+     * Tell whether a head of the drawn kind and size is read right on a drawn head.
+     *
+     * @param symbol the drawn head
+     * @param heads  the heads read in the system
+     * @param margin margin around the drawn center
+     * @return true if so
+     */
+    private static boolean isReadOn (Symbol symbol,
+                                     List<Inter> heads,
+                                     double margin)
+    {
+        for (Inter head : heads) {
+            if (!head.isRemoved() && (kindOf(head) == symbol.kind()) && sizeFits(head, symbol)
+                    && isCentered(head.getCenter(), symbol, margin)) {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     //--------------------//
@@ -1846,6 +1972,10 @@ public abstract class VectorChecker
                 "heads",
                 2,
                 "Minimum count of drawn small heads to trust the page for them");
+
+        private final Scale.Fraction maxHeadShift = new Scale.Fraction(
+                0.75,
+                "Maximum vertical offset of a head read off a drawn head, to be moved onto it");
 
         private final Constant.Integer twinMargin = new Constant.Integer(
                 "pixels",
