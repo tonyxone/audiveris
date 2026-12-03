@@ -26,6 +26,8 @@ import org.audiveris.omr.constant.ConstantSet;
 import org.audiveris.omr.glyph.Glyph;
 import org.audiveris.omr.glyph.Grades;
 import org.audiveris.omr.glyph.Shape;
+import org.audiveris.omr.image.Template;
+import org.audiveris.omr.image.TemplateFactory;
 import static org.audiveris.omr.run.Orientation.VERTICAL;
 import org.audiveris.omr.run.RunTable;
 import org.audiveris.omr.run.RunTableFactory;
@@ -172,6 +174,7 @@ public abstract class VectorChecker
                     logger.info("VIP {} small head not drawn by the PDF", inter);
                 }
 
+                replaceByDrawnHead(system, vectorSymbols, (HeadInter) inter, kind, margin);
                 inter.remove();
                 continue;
             }
@@ -339,6 +342,98 @@ public abstract class VectorChecker
 
         return isOnDigit(vectorSymbols, inter) && !vectorSymbols.intersected(Category.TIME, spot)
                 .isEmpty();
+    }
+
+    //--------------------//
+    // replaceByDrawnHead //
+    //--------------------//
+    /**
+     * Put a head of standard size where the PDF draws one, at the place of a small head
+     * candidate it does not draw, unless a standard head candidate is already there.
+     * <p>
+     * The templates of whole heads read a stack of them on ledgers as small ones (Liszt
+     * Liebestraum page 5: three dotted whole notes of a chord above the staff were lost).
+     *
+     * @param system        the containing system
+     * @param vectorSymbols the symbols the PDF draws
+     * @param small         the small head candidate, about to be removed
+     * @param kind          the kind of head
+     * @param margin        margin around a symbol center
+     */
+    private static void replaceByDrawnHead (SystemInfo system,
+                                            VectorSymbols vectorSymbols,
+                                            HeadInter small,
+                                            Kind kind,
+                                            double margin)
+    {
+        final Shape shape = standardOf(small.getShape());
+        final Staff staff = small.getStaff();
+
+        if ((shape == null) || (staff == null)) {
+            return;
+        }
+
+        final Point center = small.getCenter();
+        final Rectangle2D spot = new Rectangle2D.Double(
+                center.x - margin,
+                center.y - margin,
+                2 * margin,
+                2 * margin);
+
+        for (Symbol symbol : vectorSymbols.intersected(kind.category, spot)) {
+            if ((symbol.kind() != kind) || symbol.small() || !isCentered(center, symbol, margin)) {
+                continue;
+            }
+
+            final Rectangle box = symbol.bounds().getBounds();
+            final Point2D drawn = new Point2D.Double(
+                    symbol.bounds().getCenterX(),
+                    symbol.bounds().getCenterY());
+
+            // Is there a standard head there already?
+            for (Inter other : system.getSig().inters(HeadInter.class)) {
+                if (!other.isRemoved() && !other.getShape().isSmallHead() && (kindOf(other) == kind)
+                        && isCentered(other.getCenter(), symbol, margin)) {
+                    return;
+                }
+            }
+
+            final double pitch = Math.rint(staff.pitchPositionOf(drawn));
+            final HeadInter head = new HeadInter(box, shape, small.getGrade(), staff, pitch);
+
+            // Like a head read by templates, it needs its glyph
+            final Sheet sheet = system.getSheet();
+            final Template template = TemplateFactory.getInstance().getCatalog(
+                    sheet.getStub().getMusicFamily(),
+                    staff.getHeadPointSize()).getTemplate(shape);
+
+            if (head.retrieveGlyph(template, sheet.getPicture().getSource(Picture.SourceKey.BINARY))
+                    == null) {
+                return;
+            }
+
+            system.getSig().addVertex(head);
+
+            if (small.isVip()) {
+                logger.info("VIP {} replaced by drawn {}", small, head);
+            }
+
+            return;
+        }
+    }
+
+    //------------//
+    // standardOf //
+    //------------//
+    private static Shape standardOf (Shape smallShape)
+    {
+        return switch (smallShape) {
+            case NOTEHEAD_BLACK_SMALL -> Shape.NOTEHEAD_BLACK;
+            case NOTEHEAD_VOID_SMALL -> Shape.NOTEHEAD_VOID;
+            case WHOLE_NOTE_SMALL -> Shape.WHOLE_NOTE;
+            case BREVE_SMALL -> Shape.BREVE;
+            default -> null;
+        };
     }
 
     //-----------------//
