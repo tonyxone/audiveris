@@ -91,6 +91,7 @@ import java.util.Iterator;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Objects;
 import java.util.Map;
 import java.util.Map.Entry;
 import java.util.Set;
@@ -416,8 +417,18 @@ public class HeadLinker
                                 final HeadInter h = (HeadInter) sig.getOppositeInter(stem, r);
 
                                 if (h != head) {
+                                    // A head of another duration cannot stay on this stem:
+                                    // its other side is left open for a stem of its own
+                                    final boolean foreign = !Objects.equals(
+                                            h.getShape().getNoteDuration(),
+                                            head.getShape().getNoteDuration());
+                                    final HorizontalSide rSide = ((HeadStemRelation) r)
+                                            .getHeadSide();
+
                                     for (SLinker sl : h.getLinker().sLinkers.values()) {
-                                        sl.setClosed(true);
+                                        if (!foreign || (sl.hSide == rSide)) {
+                                            sl.setClosed(true);
+                                        }
                                     }
                                 }
                             }

@@ -97,6 +97,7 @@ import org.slf4j.LoggerFactory;
 import java.awt.Point;
 import java.awt.Rectangle;
 import java.awt.geom.Line2D;
+import java.awt.geom.Point2D;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collection;
@@ -108,6 +109,7 @@ import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Map.Entry;
+import java.util.Objects;
 import java.util.Set;
 import java.util.SortedMap;
 import java.util.TreeSet;
@@ -285,6 +287,22 @@ public class SigReducer
                     }
 
                     set.add(beam);
+                }
+            }
+
+            // A head intersected at the very place of a linked head of the other shape is its
+            // twin: it gets the same link, and the two heads then compete by themselves
+            for (Iterator<Inter> it = intersectedHeads.iterator(); it.hasNext();) {
+                final HeadInter ih = (HeadInter) it.next();
+                final HeadStemRelation twinRel = twinRelation((StemInter) stem, ih);
+
+                if (twinRel != null) {
+                    if (ih.isVip() || stem.isVip()) {
+                        logger.info("VIP {} linked as a twin to {}", ih, stem);
+                    }
+
+                    sig.addEdge(ih, stem, twinRel.duplicate());
+                    it.remove();
                 }
             }
 
@@ -1868,6 +1886,76 @@ public class SigReducer
         return true;
     }
 
+    //--------------//
+    // twinRelation //
+    //--------------//
+    /**
+     * Report the link of the stem with the twin of a head it crosses: a head of the other
+     * shape, same size and pitch, read at the very same place.
+     * <p>
+     * The stem of the sixteenths under the first upper eighth of bar 48 of Chopin's Winter Wind
+     * lies a pixel inside the black head and right beside its void twin: linked to the void
+     * head only, it excluded the black one, which left the eighth as a small head and lost the
+     * whole bar.
+     * <p>
+     * No link is given to a head lying between two heads held one step above and below on the
+     * same side of the stem: that is a ghost read across two heads of a chord, and the link
+     * would let it exclude both (Winter Wind bar 69). Nor to a head of another duration than
+     * the other heads on the stem: it would exclude them and leave the stem with no head at
+     * its end (Interstellar Suite bar 50, a quarter on the stem of a dotted half).
+     *
+     * @param stem the stem
+     * @param head the head crossed by the stem and not linked to it
+     * @return the relation of its twin with the stem, or null
+     */
+    private HeadStemRelation twinRelation (StemInter stem,
+                                           HeadInter head)
+    {
+        final Point2D center = head.getCenter2D();
+        final double maxDx = scale.toPixelsDouble(constants.maxTwinShift);
+        final Shape shape = head.getShape();
+        final int pitch = head.getIntegerPitch();
+        HeadStemRelation twinRel = null;
+        boolean above = false;
+        boolean below = false;
+        boolean foreign = false;
+
+        for (Relation rel : sig.getRelations(stem, HeadStemRelation.class)) {
+            final HeadInter other = (HeadInter) sig.getEdgeSource(rel);
+
+            if ((other == head) || (other.getStaff() != head.getStaff())) {
+                continue;
+            }
+
+            final Point2D c = other.getCenter2D();
+            final boolean sameX = Math.abs(c.getX() - center.getX()) <= maxDx;
+            final int dp = other.getIntegerPitch() - pitch;
+
+            if ((dp == 0) && sameX && (other.getShape() != shape)
+                    && (other.getShape().isSmallHead() == shape.isSmallHead())
+                    && (Math.abs(c.getY() - center.getY()) <= maxDx)) {
+                twinRel = (HeadStemRelation) rel;
+                continue;
+            }
+
+            if (sameX && (dp == -1)) {
+                above = true;
+            } else if (sameX && (dp == 1)) {
+                below = true;
+            }
+
+            if (!Objects.equals(other.getShape().getNoteDuration(), shape.getNoteDuration())) {
+                foreign = true;
+            }
+        }
+
+        if ((twinRel == null) || foreign || (above && below)) {
+            return null;
+        }
+
+        return twinRel;
+    }
+
     //------------------//
     // intersectedHeads //
     //------------------//
@@ -2625,6 +2713,10 @@ public class SigReducer
     private static class Constants
             extends ConstantSet
     {
+        private final Scale.Fraction maxTwinShift = new Scale.Fraction(
+                0.15,
+                "Maximum shift between the centers of two heads read at the same place");
+
         private final Constant.Ratio maxWeakHeadDyFromStemEnd = new Constant.Ratio(
                 1.5,
                 "Maximum distance (in interlines) from stem end for a weak head to be cut");

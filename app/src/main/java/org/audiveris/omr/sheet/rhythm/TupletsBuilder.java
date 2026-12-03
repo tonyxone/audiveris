@@ -379,6 +379,9 @@ public class TupletsBuilder
     {
         final Point pt = tuplet.getCenter();
 
+        // The closest chord gives the value the embraced chords are likely to have
+        final Rational value = candidates.isEmpty() ? null : candidates.get(0).getDuration();
+
         for (int idx1 = 0; idx1 < candidates.size(); idx1++) {
             final AbstractChordInter ch1 = candidates.get(idx1);
             final Rectangle b1 = ch1.getBounds();
@@ -389,10 +392,11 @@ public class TupletsBuilder
                 final Rectangle b2 = ch2.getBounds();
 
                 if (GeoUtil.xOverlap(b1, b2) > 0) {
-                    // Discard ch1 or ch2, based on y-distance
+                    // Discard ch1 or ch2, based on value then on y-distance
                     final Point p2 = ch2.getCenter();
-                    final int d1 = Math.abs(p1.y - pt.y);
-                    final int d2 = Math.abs(p2.y - pt.y);
+                    final int byValue = byValue(value, ch1, ch2);
+                    final int d1 = (byValue != 0) ? byValue : Math.abs(p1.y - pt.y);
+                    final int d2 = (byValue != 0) ? -byValue : Math.abs(p2.y - pt.y);
 
                     if (d1 < d2) {
                         candidates.remove(ch2);
@@ -405,6 +409,44 @@ public class TupletsBuilder
                 }
             }
         }
+    }
+
+    //---------//
+    // byValue //
+    //---------//
+    /**
+     * Compare two chords that overlap in abscissa by their distance to the value of the
+     * chord closest to a tuplet sign.
+     * <p>
+     * The chords of a tuplet share a value, while a long chord of another voice can stand
+     * nearer the sign (Clair de Lune bar 21: the dotted half chord of the bass, whose stem goes
+     * down past the sign, took the place of the eighth rest that starts the sextuplet below it).
+     *
+     * @param value the value of the closest chord, perhaps null
+     * @param ch1   a chord
+     * @param ch2   another chord
+     * @return -1 if ch1 is closer to the value, 1 if ch2 is, 0 if they are as close
+     */
+    private static int byValue (Rational value,
+                                AbstractChordInter ch1,
+                                AbstractChordInter ch2)
+    {
+        final Rational v1 = ch1.getDuration();
+        final Rational v2 = ch2.getDuration();
+
+        if ((value == null) || (v1 == null) || (v2 == null) || v1.equals(v2)) {
+            return 0;
+        }
+
+        if (v1.equals(value)) {
+            return -1;
+        }
+
+        if (v2.equals(value)) {
+            return 1;
+        }
+
+        return 0;
     }
 
     //-------------------//

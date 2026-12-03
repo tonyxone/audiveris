@@ -1076,6 +1076,45 @@ public class MeasureRhythm
         return t1.times(2).equals(t2.times(3)) || t1.times(3).equals(t2.times(2));
     }
 
+    //---------------//
+    // sharedRestEnd //
+    //---------------//
+    /**
+     * Report the end of the rest that the voice of the provided chord may share with
+     * another voice right after this chord.
+     * <p>
+     * This is a rest of another voice in the same staff, in a later slot, starting exactly
+     * when the chord ends.
+     *
+     * @param chord the last chord of a voice
+     * @return the shared rest end time, or null if no such rest
+     */
+    private Rational sharedRestEnd (AbstractChordInter chord)
+    {
+        final Rational end = chord.getEndTime();
+        final Voice voice = chord.getVoice();
+        final Slot chordSlot = chord.getSlot();
+
+        if ((end == null) || (voice == null) || (chordSlot == null)) {
+            return null;
+        }
+
+        final Staff staff = chord.getTopStaff();
+
+        for (RestChordInter rest : measure.getRestChords()) {
+            final Voice restVoice = rest.getVoice();
+            final Slot restSlot = rest.getSlot();
+
+            if ((restVoice != null) && (restVoice != voice) && (rest.getTopStaff() == staff)
+                    && (restSlot != null) && (restSlot.compareTo(chordSlot) > 0)
+                    && end.equals(rest.getTimeOffset())) {
+                return rest.getEndTime();
+            }
+        }
+
+        return null;
+    }
+
     //-------------//
     // shrinkVoice //
     //-------------//
@@ -1291,7 +1330,13 @@ public class MeasureRhythm
                 ch.setVoice(act.getVoice());
 
                 if (act.getTimeOffset() != null) {
-                    ch.setAndPushTime(act.getEndTime());
+                    final Rational slotTime = narrowTimeOf(ch);
+
+                    if ((slotTime != null) && slotTime.equals(sharedRestEnd(act))) {
+                        ch.setAndPushTime(slotTime); // Voice goes on after a shared rest
+                    } else {
+                        ch.setAndPushTime(act.getEndTime());
+                    }
                 } else {
                     measure.setAbnormal(true);
                 }
@@ -1356,6 +1401,15 @@ public class MeasureRhythm
                         // Several values
                         default -> {
                             logger.debug("Times {}", times);
+                            final Rational lifted = liftThroughSharedRests(times);
+
+                            if (lifted != null) {
+                                logger.debug("{} lifted to {} by shared rests", narrow, lifted);
+                                narrow.setTimeOffset(lifted);
+
+                                break;
+                            }
+
                             // Check delta ratio since previous synchro (w/o slot time)
                             ok &= analyzeTimes(times);
 
@@ -1367,6 +1421,58 @@ public class MeasureRhythm
             }
 
             return ok;
+        }
+
+        //--------------//
+        // narrowTimeOf //
+        //--------------//
+        /**
+         * Report the time of the narrow slot that holds the provided chord.
+         *
+         * @param chord the chord at hand
+         * @return the narrow slot time, or null if not known
+         */
+        private Rational narrowTimeOf (AbstractChordInter chord)
+        {
+            for (MeasureSlot narrow : slot.getMembers()) {
+                if (narrow.getChords().contains(chord)) {
+                    return narrow.getTimeOffset();
+                }
+            }
+
+            return null;
+        }
+
+        //------------------------//
+        // liftThroughSharedRests //
+        //------------------------//
+        /**
+         * Check whether the chords of a narrow slot can all agree on the latest time value,
+         * because each chord inferring an earlier time follows a voice that a rest of another
+         * voice in the same staff carries until that latest time.
+         * <p>
+         * Two voices in a staff often share one rest drawn between them (Debussy Arabesque 2
+         * bar 41: the eighth rest of both staves went to one voice only, and the half chords
+         * after it came half a beat early).
+         *
+         * @param times the times inferred in the narrow slot, with their chords
+         * @return the latest time if all chords can agree on it, otherwise null
+         */
+        private Rational liftThroughSharedRests (TreeMap<Rational, List<AbstractChordInter>> times)
+        {
+            final Rational last = times.lastKey();
+
+            for (Entry<Rational, List<AbstractChordInter>> entry : times.headMap(last).entrySet()) {
+                for (AbstractChordInter ch : entry.getValue()) {
+                    final AbstractChordInter act = mapping.ref(ch);
+
+                    if ((act == null) || !last.equals(sharedRestEnd(act))) {
+                        return null;
+                    }
+                }
+            }
+
+            return last;
         }
 
         //-----------------//
@@ -1766,7 +1872,7 @@ public class MeasureRhythm
                                 }
                             }
 
-                            if (!actEnd.equals(slotTime)) {
+                            if (!actEnd.equals(slotTime) && !slotTime.equals(sharedRestEnd(act))) {
                                 logger.debug("{} slotTime:{} end:{}", slot, slotTime, actEnd);
 
                                 if (implicitTuplets && (!setChords.isEmpty() || !isBinary(slotTime)

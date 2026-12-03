@@ -47,7 +47,9 @@ import java.awt.Rectangle;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.Collections;
+import java.util.Comparator;
 import java.util.List;
+import java.util.Set;
 
 import javax.xml.bind.annotation.XmlRootElement;
 
@@ -199,14 +201,18 @@ public class AugmentationDotInter
      *
      * @param dotCenter center of dot candidate
      * @param system    containing system
+     * @param profile   desired profile level, which widens the box only beyond the system one
      * @return proper lookup box
      */
     private Rectangle getNotesLuBox (Point dotCenter,
-                                     SystemInfo system)
+                                     SystemInfo system,
+                                     int profile)
     {
         final Scale scale = system.getSheet().getScale();
-        final int maxDx = scale.toPixels(AugmentationRelation.getXOutGapMaximum(getProfile()));
-        final int maxDy = scale.toPixels(AugmentationRelation.getYGapMaximum(getProfile()));
+        final int level = (profile > system.getProfile()) ? Math.max(getProfile(), profile)
+                : getProfile();
+        final int maxDx = scale.toPixels(AugmentationRelation.getXOutGapMaximum(level));
+        final int maxDy = scale.toPixels(AugmentationRelation.getYGapMaximum(level));
 
         return getLuBox(dotCenter, maxDx, maxDy);
     }
@@ -377,7 +383,7 @@ public class AugmentationDotInter
         }
 
         // Look for heads reachable from this dot. Heads are processed via their chord.
-        final Rectangle luBox = getNotesLuBox(dotCenter, system);
+        final Rectangle luBox = getNotesLuBox(dotCenter, system, profile);
 
         final List<Inter> chords = dotStack.filter(
                 Inters.intersectedInters(systemHeadChords, GeoOrder.BY_ABSCISSA, luBox));
@@ -413,9 +419,23 @@ public class AugmentationDotInter
 
                     // When this method is called, there is at most one stem per head
                     // (including the case of shared heads)
-                    for (Relation rel : system.getSig().getRelations(
+                    final Set<Relation> stemRels = system.getSig().getRelations(
                             head,
-                            HeadStemRelation.class)) {
+                            HeadStemRelation.class);
+
+                    if (stemRels.isEmpty() && (xGap > 0)) {
+                        // A stemless chord (of whole notes) puts the upper head of a second on
+                        // the right, and its dots in one column right of all its heads
+                        int right = refPt.x;
+
+                        for (Inter note : chordHeads) {
+                            right = Math.max(right, note.getCenterRight().x);
+                        }
+
+                        xGap = Math.max(1, xGap - (right - refPt.x));
+                    }
+
+                    for (Relation rel : stemRels) {
                         HeadStemRelation hsRel = (HeadStemRelation) rel;
 
                         if (hsRel.getHeadSide() == RIGHT) {
@@ -445,7 +465,9 @@ public class AugmentationDotInter
             }
         }
 
-        // Now choose best among links
+        // Now choose best among links, the closest first in ordinate
+        links.sort(Comparator.comparingDouble(link -> ((AugmentationRelation) link.relation).getDy()));
+
         // First priority is given to head between lines (thus facing the dot)
         // Second priority is given to head on lower line
         // Third priority is given to head on upper line
@@ -528,7 +550,7 @@ public class AugmentationDotInter
         }
 
         // Look for rests reachable from this dot
-        final Rectangle luBox = getNotesLuBox(dotCenter, system);
+        final Rectangle luBox = getNotesLuBox(dotCenter, system, profile);
 
         // Relevant rests?
         final List<Inter> rests = dotStack.filter(
