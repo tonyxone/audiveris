@@ -448,12 +448,77 @@ public class SlurInter
         boolean result = (h1 != null) && (h2 != null) && (h1.getStaff() == h2.getStaff())
                 && areTieCompatible(h1, h2) && isSpaceClear(h1, h2, systemHeadChords)
                 && !(isDetached(h1) && isDetached(h2))
+                && !isPastStems(h1, h2)
                 && (h1.getShape().isSmallHead() == h2.getShape().isSmallHead());
         setTie(result);
 
         if (isVip()) {
             logger.info("VIP {} {}", result ? "Tie" : "Slur", this);
         }
+    }
+
+    //-------------//
+    // isPastStems //
+    //-------------//
+    /**
+     * Tell whether both slur ends lie on the stem side of their heads, far from the heads.
+     * <p>
+     * A tie hugs its heads, while a curve drawn out by the stem ends of both notes is a phrasing
+     * slur or no slur at all:
+     * <ul>
+     * <li>Chopin Ballade 1 bars 195-199: a portato whose dots sit at the stem ends,
+     * the second chord of each pair was lost.
+     * <li>La Campanella page 5: a curve read along the flags of repeated sixteenths,
+     * every other note was lost.
+     * </ul>
+     *
+     * @param h1 the left head
+     * @param h2 the right head
+     * @return true if the slur passes by the stems of both heads
+     */
+    private boolean isPastStems (HeadInter h1,
+                                 HeadInter h2)
+    {
+        final CubicCurve2D curve = getCurve();
+        final boolean leftFirst = curve.getX1() <= curve.getX2();
+        final Point2D left = leftFirst ? curve.getP1() : curve.getP2();
+        final Point2D right = leftFirst ? curve.getP2() : curve.getP1();
+
+        return isPastStem(h1, left) && isPastStem(h2, right);
+    }
+
+    //------------//
+    // isPastStem //
+    //------------//
+    /**
+     * Tell whether the slur end lies on the stem side of the head, far from the head.
+     * <p>
+     * The tie of the end head of a chord may lie on the stem side, but close to the head
+     * (Moonlight sonata page 7: the lower ties of two-note chords over the barline).
+     *
+     * @param head a head of the slur
+     * @param end  the slur end on the head side
+     * @return true if the end lies on the stem side, far from the head
+     */
+    private boolean isPastStem (HeadInter head,
+                                Point2D end)
+    {
+        final HeadChordInter chord = head.getChord();
+
+        if ((chord == null) || (chord.getStem() == null)) {
+            return false;
+        }
+
+        final int dir = chord.getStemDir();
+
+        if ((dir == 0) || ((dir < 0) != above)) {
+            return false; // Stem is not on the slur side
+        }
+
+        final Scale scale = head.getSig().getSystem().getSheet().getScale();
+        final double dy = (end.getY() - head.getCenter2D().getY()) * dir;
+
+        return dy > scale.toPixels(constants.minStemSideDy);
     }
 
     //------------//
@@ -1178,6 +1243,10 @@ public class SlurInter
                 "pixels",
                 2,
                 "Maximum ordinate distance for pointing a slur");
+
+        private final Scale.Fraction minStemSideDy = new Scale.Fraction(
+                1.8,
+                "Minimum distance from head center to a slur end on stem side, to exclude a tie");
     }
 
     //--------//
