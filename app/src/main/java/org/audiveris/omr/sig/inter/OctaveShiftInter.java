@@ -814,6 +814,11 @@ public class OctaveShiftInter
             }
         }
 
+        // The line shifts notes: it ends on a chord of heads. A rest candidate read under it, as
+        // the weak sixteenth rest read near the hook of bar 58 of Chopin's Etude op. 10 no. 5,
+        // would take the link with it when dropped, leaving the line one chord long
+        staffChords.removeIf(chord -> chord instanceof RestChordInter);
+
         Collections.sort(staffChords, Inters.byAbscissa);
 
         return lookupLinks(staffChords);
