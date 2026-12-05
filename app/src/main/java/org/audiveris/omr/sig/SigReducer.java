@@ -1573,6 +1573,15 @@ public class SigReducer
             left.decrease(1.0);
         }
 
+        // An accidental misread piece by piece: its strokes as poor hollow heads on the stem its
+        // vertical stroke makes, its bars as ledgers. Each lies within the accidental, so it
+        // gives way (Chopin's Fantaisie-Impromptu bar 8 on a scan: the sharp of a B sharp).
+        if ((left instanceof AlterInter leftAlter) && isAlterPiece(right, leftAlter)) {
+            right.decrease(1.0);
+        } else if ((right instanceof AlterInter rightAlter) && isAlterPiece(left, rightAlter)) {
+            left.decrease(1.0);
+        }
+
         // If there is no support between left & right, insert an exclusion
         final SIGraph leftSig = left.getSig();
 
@@ -1632,6 +1641,50 @@ public class SigReducer
         }
 
         return best;
+    }
+
+    //--------------//
+    // isAlterPiece //
+    //--------------//
+    /**
+     * Report whether the inter lies within the accidental and is a hollow head of poor own
+     * grade, a chord or stem of such heads only, or a ledger: what the strokes of an accidental
+     * can be misread as.
+     *
+     * @param inter the inter to check
+     * @param alter the accidental overlapping the inter
+     * @return true if so
+     */
+    private static boolean isAlterPiece (Inter inter,
+                                         AlterInter alter)
+    {
+        final Rectangle box = alter.getBounds();
+        box.grow(1, 1);
+
+        if (!box.contains(inter.getBounds())) {
+            return false;
+        }
+
+        if (inter instanceof LedgerInter) {
+            return true;
+        }
+
+        if (inter instanceof HeadInter) {
+            return (inter.getShape() == Shape.NOTEHEAD_VOID)
+                    && (inter.getGrade() < constants.maxAlterPieceHeadGrade.getValue());
+        }
+
+        final Collection<? extends Inter> heads;
+
+        if (inter instanceof StemInter stem) {
+            heads = stem.getHeads();
+        } else if (inter instanceof HeadChordInter chord) {
+            heads = chord.getNotes();
+        } else {
+            return false;
+        }
+
+        return !heads.isEmpty() && heads.stream().allMatch(h -> isAlterPiece(h, alter));
     }
 
     //-------------//
@@ -2721,6 +2774,10 @@ public class SigReducer
     private static class Constants
             extends ConstantSet
     {
+        private final Constant.Ratio maxAlterPieceHeadGrade = new Constant.Ratio(
+                0.4,
+                "Maximum own grade of a hollow head read on the strokes of an accidental");
+
         private final Scale.Fraction maxTwinShift = new Scale.Fraction(
                 0.15,
                 "Maximum shift between the centers of two heads read at the same place");

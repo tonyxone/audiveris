@@ -53,6 +53,7 @@ import org.audiveris.omr.sig.inter.FermataInter;
 import org.audiveris.omr.sig.inter.FlagInter;
 import org.audiveris.omr.sig.inter.HeadInter;
 import org.audiveris.omr.sig.inter.Inter;
+import org.audiveris.omr.sig.inter.Inters;
 import org.audiveris.omr.sig.inter.OrnamentInter;
 import org.audiveris.omr.sig.inter.PedalInter;
 import org.audiveris.omr.sig.inter.RestInter;
@@ -120,6 +121,9 @@ public class SymbolsBuilder
 
     /** Areas where fine glyphs may be needed. */
     private final List<Rectangle> fineBoxes = new ArrayList<>();
+
+    /** System heads, by abscissa, to read accidentals before them. Lazily built. */
+    private List<Inter> systemHeads;
 
     /** Scale-dependent global constants. */
     private final Parameters params;
@@ -284,6 +288,9 @@ public class SymbolsBuilder
                 }
             }
         }
+
+        // An accidental right before a head, at its height, is read even with a poor match
+        evals = withAlterBeforeHead(glyph, closestStaff, evals);
 
         // A flag the PDF draws there is proposed, from its own pixels, when the classifier proposes
         // no flag for the glyph and none is there yet: it may score a plain flag too low to keep it
@@ -838,6 +845,94 @@ public class SymbolsBuilder
         }
     }
 
+    //---------------------//
+    // withAlterBeforeHead //
+    //---------------------//
+    /**
+     * Propose an accidental the classifier prefers, but scores too low to propose, when the
+     * glyph lies right before a good head, at the height the accidental would alter.
+     * <p>
+     * On a scan, staff lines and ledgers cut through accidentals: the sharp of a B sharp in
+     * Chopin's Fantaisie-Impromptu, crossed by a ledger, is matched at .14 only, and its strokes
+     * are read as two hollow heads on a stem instead. Where it is placed tells what it is.
+     *
+     * @param glyph the glyph to check
+     * @param staff the closest staff
+     * @param evals the evaluations proposed so far
+     * @return the evaluations, the accidental first if proposed
+     */
+    private Evaluation[] withAlterBeforeHead (Glyph glyph,
+                                              Staff staff,
+                                              Evaluation[] evals)
+    {
+        for (Evaluation eval : evals) {
+            if (ShapeSet.Accidentals.contains(eval.shape)) {
+                return evals;
+            }
+        }
+
+        final int interline = staff.getSpecificInterline();
+        final Rectangle box = glyph.getBounds();
+
+        if ((box.height < (constants.minAlterHeight.getValue() * interline))
+                || (box.height > (constants.maxAlterHeight.getValue() * interline))
+                || (box.width > (constants.maxAlterWidth.getValue() * interline))) {
+            return evals;
+        }
+
+        Evaluation best = null;
+
+        for (Evaluation eval : classifier.getNaturalEvaluations(glyph, interline)) {
+            if ((best == null) || (eval.grade > best.grade)) {
+                best = eval;
+            }
+        }
+
+        if ((best == null) || (best.grade < constants.minAlterBeforeHeadGrade.getValue())
+                || ((best.shape != Shape.SHARP) && (best.shape != Shape.FLAT)
+                        && (best.shape != Shape.NATURAL))) {
+            return evals;
+        }
+
+        // Where the accidental alters: its middle, or the middle of a flat's bowl
+        final double alterY = (best.shape == Shape.FLAT) ? (box.y + (0.75 * box.height))
+                : (box.y + (0.5 * box.height));
+        final int right = box.x + box.width;
+        final double minX = right - (constants.maxAlterHeadOverlap.getValue() * interline);
+        final double maxX = right + (constants.maxAlterHeadGap.getValue() * interline);
+        final double maxDy = constants.maxAlterHeadDy.getValue() * interline;
+
+        if (systemHeads == null) {
+            systemHeads = system.getSig().inters(HeadInter.class);
+            Collections.sort(systemHeads, Inters.byAbscissa);
+        }
+
+        for (Inter head : systemHeads) {
+            final Rectangle hb = head.getBounds();
+
+            if (hb.x > maxX) {
+                break;
+            }
+
+            if ((hb.x < minX) || head.isRemoved()
+                    || (head.getGrade() < constants.minAlterHeadGrade.getValue())) {
+                continue;
+            }
+
+            if (Math.abs((hb.y + (0.5 * hb.height)) - alterY) <= maxDy) {
+                logger.debug("{} read as {} before {}", glyph, best, head);
+
+                final List<Evaluation> list = new ArrayList<>();
+                list.add(new Evaluation(best.shape, constants.alterBeforeHeadGrade.getValue()));
+                Collections.addAll(list, evals);
+
+                return list.toArray(Evaluation[]::new);
+            }
+        }
+
+        return evals;
+    }
+
     //-----------//
     // isFlagged //
     //-----------//
@@ -1235,6 +1330,42 @@ public class SymbolsBuilder
         private final Constant.Ratio drawnTimeGrade = new Constant.Ratio(
                 0.9,
                 "Grade given to a time signature that the PDF draws");
+
+        private final Constant.Ratio minAlterBeforeHeadGrade = new Constant.Ratio(
+                0.1,
+                "Minimum classifier grade of an accidental read right before a head");
+
+        private final Constant.Ratio alterBeforeHeadGrade = new Constant.Ratio(
+                0.5,
+                "Grade given to an accidental read right before a head");
+
+        private final Constant.Ratio minAlterHeadGrade = new Constant.Ratio(
+                0.5,
+                "Minimum grade of the head an accidental is read before");
+
+        private final Scale.Fraction minAlterHeight = new Scale.Fraction(
+                1.5,
+                "Minimum height of an accidental read before a head");
+
+        private final Scale.Fraction maxAlterHeight = new Scale.Fraction(
+                3.6,
+                "Maximum height of an accidental read before a head");
+
+        private final Scale.Fraction maxAlterWidth = new Scale.Fraction(
+                1.6,
+                "Maximum width of an accidental read before a head");
+
+        private final Scale.Fraction maxAlterHeadOverlap = new Scale.Fraction(
+                0.3,
+                "Maximum overlap between an accidental and the head it is read before");
+
+        private final Scale.Fraction maxAlterHeadGap = new Scale.Fraction(
+                1.0,
+                "Maximum gap between an accidental and the head it is read before");
+
+        private final Scale.Fraction maxAlterHeadDy = new Scale.Fraction(
+                0.5,
+                "Maximum vertical distance between an accidental and the head it is read before");
 
         private final Constant.Ratio clefChangeGrade = new Constant.Ratio(
                 0.8,
