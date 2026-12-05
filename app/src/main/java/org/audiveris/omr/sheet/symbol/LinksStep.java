@@ -23,10 +23,14 @@ package org.audiveris.omr.sheet.symbol;
 
 import org.audiveris.omr.constant.Constant;
 import org.audiveris.omr.constant.ConstantSet;
+import org.audiveris.omr.score.Page;
+import org.audiveris.omr.sheet.PartBarline;
 import org.audiveris.omr.sheet.Sheet;
 import org.audiveris.omr.sheet.SystemInfo;
 import org.audiveris.omr.sheet.vector.VectorChecker;
+import org.audiveris.omr.sheet.rhythm.Measure;
 import org.audiveris.omr.sheet.rhythm.MeasureFiller;
+import org.audiveris.omr.sheet.rhythm.MeasureStack;
 import org.audiveris.omr.sig.BeamHeadCleaner;
 import org.audiveris.omr.sig.SigReducer;
 import org.audiveris.omr.sig.inter.OctaveShiftInter;
@@ -105,6 +109,11 @@ public class LinksStep
                              Void context)
         throws StepException
     {
+        // Measure stacks may have been merged
+        for (Page page : sheet.getPages()) {
+            page.numberMeasures();
+        }
+
         // Check for ties in same staff, now that head alterations and clef changes are available
         for (SystemInfo system : sheet.getSystems()) {
             List<Inter> systemHeadChords = system.getSig().inters(HeadChordInter.class);
@@ -146,6 +155,8 @@ public class LinksStep
         // Reduction
         watch.start("reduceLinks");
         new SigReducer(system, true).reduceLinks();
+
+        mergeStacksOfRemovedBarlines(system);
 
         // Aggregate tremolos whenever needed
         TremoloInter.aggregate(system);
@@ -226,6 +237,47 @@ public class LinksStep
     //-----------//
     // Constants //
     //-----------//
+    //------------------------------//
+    // mergeStacksOfRemovedBarlines //
+    //------------------------------//
+    /**
+     * Merge each measure stack with the next one, when all the barlines between them
+     * have been removed.
+     * <p>
+     * A weak barline, such as two aligned strokes of a mid-line key change, may survive the
+     * MEASURES step and then lose to the key signature here. Its measure boundary would
+     * remain with no barline, and both measures would fail later on (Debussy's Préludes
+     * book 1, page 10).
+     *
+     * @param system the system to process
+     */
+    private static void mergeStacksOfRemovedBarlines (SystemInfo system)
+    {
+        for (int i = 0; i < system.getStacks().size() - 1;) {
+            final MeasureStack stack = system.getStacks().get(i);
+            final List<Measure> measures = stack.getMeasures();
+
+            if (!measures.isEmpty() && measures.stream().allMatch(
+                    m -> isRemoved(m.getRightPartBarline()))) {
+                final MeasureStack rightStack = stack.getNextSibling();
+                logger.info("Merging {} with right, its barlines removed", stack);
+                stack.mergeWithRight(rightStack);
+                system.removeStack(rightStack);
+            } else {
+                i++;
+            }
+        }
+    }
+
+    //-----------//
+    // isRemoved //
+    //-----------//
+    private static boolean isRemoved (PartBarline partBarline)
+    {
+        return (partBarline != null) && partBarline.getStaffBarlines().stream().allMatch(
+                Inter::isRemoved);
+    }
+
     private static class Constants
             extends ConstantSet
     {
