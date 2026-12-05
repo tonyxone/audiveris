@@ -1416,6 +1416,32 @@ public class SigReducer
         return Collections.emptySet();
     }
 
+    //-------------------//
+    // detectAlterPieces //
+    //-------------------//
+    /**
+     * Make the poor hollow heads read on the bowl of an accidental give way to it, when a staff
+     * line cut the accidental so short that their cores do not overlap.
+     *
+     * @param inters the inters to check, sorted by abscissa
+     */
+    private void detectAlterPieces (List<Inter> inters)
+    {
+        for (Inter inter : inters) {
+            if (!(inter instanceof AlterInter alter) || alter.isRemoved()) {
+                continue;
+            }
+
+            for (Inter other : inters) {
+                if ((other instanceof HeadInter) && !other.isRemoved() && (other.getGrade() > 0)
+                        && isAlterPiece(other, alter) && !(alter.overlaps(other) && other
+                                .overlaps(alter))) {
+                    other.decrease(1.0);
+                }
+            }
+        }
+    }
+
     //----------------//
     // detectOverlaps //
     //----------------//
@@ -1658,6 +1684,19 @@ public class SigReducer
     private static boolean isAlterPiece (Inter inter,
                                          AlterInter alter)
     {
+        if (inter instanceof HeadInter) {
+            // A staff line may cut the accidental short of the bowl read as a head: the head
+            // center within half an interline of it is enough (Pathetique first movement, bar
+            // 104 on a scan: the flats of two D flats)
+            final Staff staff = alter.getStaff();
+            final int margin = (staff != null) ? Math.max(1, staff.getSpecificInterline() / 2) : 1;
+            final Rectangle wide = alter.getBounds();
+            wide.grow(1, margin);
+
+            return wide.contains(inter.getCenter()) && (inter.getShape() == Shape.NOTEHEAD_VOID)
+                    && (inter.getGrade() < constants.maxAlterPieceHeadGrade.getValue());
+        }
+
         final Rectangle box = alter.getBounds();
         box.grow(1, 1);
 
@@ -1667,11 +1706,6 @@ public class SigReducer
 
         if (inter instanceof LedgerInter) {
             return true;
-        }
-
-        if (inter instanceof HeadInter) {
-            return (inter.getShape() == Shape.NOTEHEAD_VOID)
-                    && (inter.getGrade() < constants.maxAlterPieceHeadGrade.getValue());
         }
 
         final Collection<? extends Inter> heads;
@@ -2243,6 +2277,7 @@ public class SigReducer
                 .sorted(Inters.byAbscissa) //
                 .collect(Collectors.toList());
         detectOverlaps(filtered);
+        detectAlterPieces(filtered);
 
         // Inters that conflict with frozen inters must be deleted
         adapter.checkFrozens();

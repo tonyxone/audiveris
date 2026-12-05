@@ -865,8 +865,10 @@ public class SymbolsBuilder
                                               Staff staff,
                                               Evaluation[] evals)
     {
+        // An accidental already proposed may be too weak to beat the heads its strokes make
         for (Evaluation eval : evals) {
-            if (ShapeSet.Accidentals.contains(eval.shape)) {
+            if (ShapeSet.Accidentals.contains(eval.shape) && (eval.grade >= constants
+                    .alterBeforeHeadGrade.getValue())) {
                 return evals;
             }
         }
@@ -924,7 +926,12 @@ public class SymbolsBuilder
 
                 final List<Evaluation> list = new ArrayList<>();
                 list.add(new Evaluation(best.shape, constants.alterBeforeHeadGrade.getValue()));
-                Collections.addAll(list, evals);
+
+                for (Evaluation eval : evals) {
+                    if (eval.shape != best.shape) {
+                        list.add(eval);
+                    }
+                }
 
                 return list.toArray(Evaluation[]::new);
             }
@@ -1364,7 +1371,7 @@ public class SymbolsBuilder
                 "Maximum gap between an accidental and the head it is read before");
 
         private final Scale.Fraction maxAlterHeadDy = new Scale.Fraction(
-                0.5,
+                0.6,
                 "Maximum vertical distance between an accidental and the head it is read before");
 
         private final Constant.Ratio clefChangeGrade = new Constant.Ratio(
