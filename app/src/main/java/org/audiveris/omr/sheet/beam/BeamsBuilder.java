@@ -2362,11 +2362,19 @@ public class BeamsBuilder
                     for (Inter next : groupBeams.subList(1, groupBeams.size())) {
                         if (sig.getRelation(next, stem, BeamStemRelation.class) == null) {
                             final AbstractBeamInter nextBeam = (AbstractBeamInter) next;
-                            final BeamStemRelation r = new BeamStemRelation();
                             final Line2D extBorder = nextBeam.getBorder(vSide);
                             final Point2D extPt = LineUtil.intersection(
                                     stem.getMedian(),
                                     extBorder);
+
+                            // A group may go on far beyond this stem (cadenza runs whose top
+                            // beam spans the whole line), so a beam must reach the stem.
+                            if ((extPt.getX() < extBorder.getX1() - params.cueBoxDx)
+                                    || (extPt.getX() > extBorder.getX2() + params.cueBoxDx)) {
+                                continue;
+                            }
+
+                            final BeamStemRelation r = new BeamStemRelation();
                             r.setExtensionPoint(extPt);
 
                             // Portion depends on x location of stem WRT beam
