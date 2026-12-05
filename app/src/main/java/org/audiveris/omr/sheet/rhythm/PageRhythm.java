@@ -27,6 +27,7 @@ import org.audiveris.omr.math.Rational;
 import org.audiveris.omr.score.Page;
 import org.audiveris.omr.score.PageRef;
 import org.audiveris.omr.score.TimeRational;
+import org.audiveris.omr.sheet.Staff;
 import org.audiveris.omr.sheet.SystemInfo;
 import org.audiveris.omr.sig.inter.AbstractChordInter;
 import org.audiveris.omr.sig.inter.AbstractTimeInter;
@@ -42,9 +43,11 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 import java.util.ArrayList;
+import java.util.LinkedHashSet;
 import java.util.Collections;
 import java.util.Iterator;
 import java.util.List;
+import java.util.Set;
 
 /**
  * Class <code>PageRhythm</code> handles rhythm data on a sheet page.
@@ -257,6 +260,9 @@ public class PageRhythm
             // For each range, adjust TS if needed, then process each measure, using StackRhythm 2nd pass
             processRanges();
 
+            // Where the bars refuse a time signature read but fit its double or half, read that
+            checkReadTimes();
+
             // Where the bars agree on a time the page does not show, read them with it
             inferTimes();
         }
@@ -360,6 +366,170 @@ public class PageRhythm
 
             page.getRef().setLastTimeInferred(last != null);
         }
+    }
+
+    //----------------//
+    // checkReadTimes //
+    //----------------//
+    /**
+     * Check each time signature read on the page against the bars it governs.
+     * <p>
+     * The classifier may read a 6 as a 3 or a 2 as a 4 (the 6/4 of Chopin's first Ballade on
+     * a scan, read 3/4 at .96): every bar then has twice the content the time allows, no
+     * rhythm is found and most notes are lost. Where most bars of the range fail with the time
+     * read but fit with twice or half its duration, the time is read that way.
+     */
+    private void checkReadTimes ()
+    {
+        final List<MeasureStack> all = new ArrayList<>();
+
+        for (SystemInfo system : page.getSystems()) {
+            all.addAll(system.getStacks());
+        }
+
+        for (Range range : ranges) {
+            if ((range.ts == null) || (range.duration == null)) {
+                continue;
+            }
+
+            final List<MeasureStack> stacks = new ArrayList<>();
+
+            for (int sn = range.startSN; sn <= range.stopSN; sn++) {
+                final MeasureStack stack = all.get(sn - 1);
+
+                if (!stack.isCautionary() && !stack.isMultiRest() && !stack.isFirstHalf()
+                        && !stack.isImplicit()) {
+                    stacks.add(stack);
+                }
+            }
+
+            if (stacks.isEmpty()) {
+                continue;
+            }
+
+            final int fits = countFits(stacks, range.duration);
+
+            if (fits >= (constants.minReadTimeShare.getValue() * stacks.size())) {
+                continue;
+            }
+
+            final TimeRational read = range.timeRational;
+            TimeRational best = null;
+            int bestFits = fits;
+
+            for (TimeRational alt : new TimeRational[] { doubled(read), halved(read) }) {
+                if (alt == null) {
+                    continue;
+                }
+
+                for (MeasureStack stack : stacks) {
+                    new StackRhythm(stack).process(alt.getValue(), alt);
+                }
+
+                final int altFits = countFits(stacks, alt.getValue());
+                logger.debug("{} {} fits {} of {} bars, {} {}", page, read, fits, stacks.size(),
+                        alt, altFits);
+
+                if ((altFits > bestFits) && (altFits >= (constants.minAltTimeShare.getValue()
+                        * stacks.size()))) {
+                    best = alt;
+                    bestFits = altFits;
+                }
+            }
+
+            final TimeRational kept = (best != null) ? best : read;
+
+            for (MeasureStack stack : stacks) {
+                new StackRhythm(stack).process(kept.getValue(), kept);
+            }
+
+            final Set<SystemInfo> systems = new LinkedHashSet<>();
+            stacks.forEach(stack -> systems.add(stack.getSystem()));
+            systems.forEach(Voices::refineSystem);
+
+            if (best == null) {
+                continue;
+            }
+
+            logger.info(
+                    "{} time {} read as {}: {} of {} bars fit instead of {}",
+                    page,
+                    read,
+                    best,
+                    bestFits,
+                    stacks.size(),
+                    fits);
+
+            final MeasureStack start = all.get(range.startSN - 1);
+
+            for (Measure measure : start.getMeasures()) {
+                final List<Staff> staves = measure.getPart().getStaves();
+
+                for (int i = 0; i < staves.size(); i++) {
+                    final AbstractTimeInter time = measure.getTimeSignature(i);
+
+                    if (time != null) {
+                        time.modify(null, best.duplicate());
+                    }
+                }
+            }
+
+            range.timeRational = best;
+            range.duration = best.getValue();
+
+            if (range == ranges.get(ranges.size() - 1)) {
+                page.setLastTimeRational(best.duplicate());
+            }
+        }
+    }
+
+    //-----------//
+    // countFits //
+    //-----------//
+    private static int countFits (List<MeasureStack> stacks,
+                                  Rational duration)
+    {
+        int count = 0;
+
+        for (MeasureStack stack : stacks) {
+            final Rational content = contentDuration(stack);
+
+            if ((content != null) && content.equals(duration)) {
+                count++;
+            }
+        }
+
+        return count;
+    }
+
+    //---------//
+    // doubled //
+    //---------//
+    /**
+     * The time a misread digit may have halved: 6 read as 3, or 2 read as 4.
+     */
+    private static TimeRational doubled (TimeRational time)
+    {
+        if ((2 * time.num) <= 12) {
+            return new TimeRational(2 * time.num, time.den);
+        }
+
+        return (time.den >= 2) ? new TimeRational(time.num, time.den / 2) : null;
+    }
+
+    //--------//
+    // halved //
+    //--------//
+    /**
+     * The time a misread digit may have doubled: 3 read as 6, or 4 read as 2.
+     */
+    private static TimeRational halved (TimeRational time)
+    {
+        if ((time.num % 2) == 0) {
+            return new TimeRational(time.num / 2, time.den);
+        }
+
+        return (time.den <= 8) ? new TimeRational(time.num, 2 * time.den) : null;
     }
 
     //-----------//
@@ -596,6 +766,14 @@ public class PageRhythm
         private final Constant.Ratio minInferredShare = new Constant.Ratio(
                 0.6,
                 "Minimum share of agreeing bars among the bars not fitting the time in force");
+
+        private final Constant.Ratio minReadTimeShare = new Constant.Ratio(
+                0.5,
+                "Minimum share of bars fitting a time read, not to try its double or half");
+
+        private final Constant.Ratio minAltTimeShare = new Constant.Ratio(
+                0.67,
+                "Minimum share of bars fitting the double or half of a time read, to take it");
     }
 
     //-------//
