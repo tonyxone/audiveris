@@ -258,6 +258,10 @@ public class SymbolsFilter
                 0.64,
                 "Minimum stem grade to hide a hollow head of poor own grade");
 
+        private final Constant.Ratio minPoorSmallHeadGrade = new Constant.Ratio(
+                0.55,
+                "Minimum own grade to hide a small head whose stems are all poor");
+
         private final Constant.Ratio minStemContextualGrade = new Constant.Ratio(
                 0.7,
                 "Minimum contextual grade to hide a stem");
@@ -415,7 +419,21 @@ public class SymbolsFilter
             // A stem lifts the contextual grade of a small head, so its own grade tells here
             if ((inter.getShape() == Shape.NOTEHEAD_BLACK_SMALL)
                     || (inter.getShape() == Shape.NOTEHEAD_VOID_SMALL)) {
-                return inter.getGrade() < constants.minSmallHeadGrade.getValue();
+                if (inter.getGrade() < constants.minSmallHeadGrade.getValue()) {
+                    return true;
+                }
+
+                if (inter.getGrade() >= constants.minPoorSmallHeadGrade.getValue()) {
+                    return false;
+                }
+
+                // The top curl of a clef change may be read as a small head a bit better, on a
+                // stem the clef line makes (Pathetique first movement, bar 181 on a scan): a
+                // poor own grade then needs a stem that is a good one
+                final Set<StemInter> stems = ((HeadInter) inter).getStems();
+
+                return !stems.isEmpty() && stems.stream().allMatch(
+                        stem -> stem.getGrade() < constants.minPoorVoidHeadStemGrade.getValue());
             }
 
             if (inter.getShape() != Shape.NOTEHEAD_VOID) {
