@@ -246,6 +246,18 @@ public class SymbolsFilter
                 0.46,
                 "Minimum grade to hide a small head");
 
+        private final Constant.Ratio minVoidHeadGrade = new Constant.Ratio(
+                0.4,
+                "Minimum own grade to hide a hollow head with a mere contextual grade");
+
+        private final Constant.Ratio minPoorVoidHeadContextualGrade = new Constant.Ratio(
+                0.7,
+                "Minimum contextual grade to hide a hollow head of poor own grade");
+
+        private final Constant.Ratio minPoorVoidHeadStemGrade = new Constant.Ratio(
+                0.64,
+                "Minimum stem grade to hide a hollow head of poor own grade");
+
         private final Constant.Ratio minStemContextualGrade = new Constant.Ratio(
                 0.7,
                 "Minimum contextual grade to hide a stem");
@@ -406,8 +418,32 @@ public class SymbolsFilter
                 return inter.getGrade() < constants.minSmallHeadGrade.getValue();
             }
 
-            return (inter.getShape() == Shape.NOTEHEAD_VOID)
-                    && (inter.getBestGrade() < constants.minHeadContextualGrade.getValue());
+            if (inter.getShape() != Shape.NOTEHEAD_VOID) {
+                return false;
+            }
+
+            final double ctxGrade = inter.getBestGrade();
+
+            if (ctxGrade < constants.minHeadContextualGrade.getValue()) {
+                return true;
+            }
+
+            if (inter.getGrade() >= constants.minVoidHeadGrade.getValue()) {
+                return false;
+            }
+
+            // A stem may lift a poor hollow match, often a piece of a clef change, above the
+            // contextual limit (Mozart K. 545 bar 17 on a scan: small treble clef read as two
+            // hollow heads on a stem the clef line makes). A poor own grade then needs a better
+            // context, or a stem that is a good one.
+            if (ctxGrade < constants.minPoorVoidHeadContextualGrade.getValue()) {
+                return true;
+            }
+
+            final Set<StemInter> stems = ((HeadInter) inter).getStems();
+
+            return !stems.isEmpty() && stems.stream().allMatch(
+                    stem -> stem.getGrade() < constants.minPoorVoidHeadStemGrade.getValue());
         }
 
         //------------//
