@@ -291,11 +291,14 @@ public class BeamsBuilder
     {
         final Scale scale = sheet.getScale();
 
-        // Select parameters for cue items
+        // Select parameters for cue items. Grace notes may be printed larger than cues, their
+        // beams almost as thick as standard ones (Mozart's Alla Turca on a scan: 9.3 to 10.1
+        // pixels for standard beams of 11), and they would all be rejected.
         stdParams = new ItemParameters(
                 scale,
                 scale.getBeamThickness() * constants.cueBeamRatio.getValue(),
-                true);
+                true,
+                scale.getBeamThickness() * constants.maxCueBeamRatio.getValue());
 
         // Cache input image
         pixelFilter = sheet.getPicture().getSource(Picture.SourceKey.NO_STAFF);
@@ -2124,6 +2127,10 @@ public class BeamsBuilder
         private final Constant.Ratio cueBeamRatio = new Constant.Ratio(
                 0.6,
                 "Ratio applied for cue beams height");
+
+        private final Constant.Ratio maxCueBeamRatio = new Constant.Ratio(
+                0.95,
+                "Maximum cue beam height, specified as ratio of standard beam height");
     }
 
     //--------------//
@@ -2498,6 +2505,22 @@ public class BeamsBuilder
                                double height,
                                boolean isSmall)
         {
+            this(scale, height, isSmall, 0);
+        }
+
+        /**
+         * Create an ItemParameters object, with a floor for the maximum height.
+         *
+         * @param scale     global sheet scale
+         * @param height    expected beam height in pixels
+         * @param isSmall   true for a small beam height
+         * @param maxHeight minimum value for the maximum height in pixels
+         */
+        public ItemParameters (Scale scale,
+                               double height,
+                               boolean isSmall,
+                               double maxHeight)
+        {
             this.isSmall = isSmall;
 
             minBeamWidthLow = scale.toPixelsDouble(constants.minBeamWidthLow);
@@ -2508,7 +2531,9 @@ public class BeamsBuilder
 
             typicalHeight = height;
             minHeightLow = typicalHeight * constants.minHeightRatioLow.getValue();
-            maxHeightHigh = typicalHeight * constants.maxHeightRatioHigh.getValue();
+            maxHeightHigh = Math.max(
+                    typicalHeight * constants.maxHeightRatioHigh.getValue(),
+                    maxHeight);
             cornerMargin = typicalHeight * constants.cornerMarginRatio.getValue();
 
             maxItemXGap = scale.toPixelsDouble(constants.maxItemXGap);
