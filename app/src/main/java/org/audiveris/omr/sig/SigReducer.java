@@ -41,6 +41,7 @@ import org.audiveris.omr.sig.inter.AbstractNoteInter;
 import org.audiveris.omr.sig.inter.AbstractPitchedInter;
 import org.audiveris.omr.sig.inter.AbstractTimeInter;
 import org.audiveris.omr.sig.inter.AlterInter;
+import org.audiveris.omr.sig.inter.ArpeggiatoInter;
 import org.audiveris.omr.sig.inter.AugmentationDotInter;
 import org.audiveris.omr.sig.inter.BarlineInter;
 import org.audiveris.omr.sig.inter.BeamGroupInter;
@@ -1416,6 +1417,91 @@ public class SigReducer
         return Collections.emptySet();
     }
 
+    //----------------------//
+    // detectArpeggioPieces //
+    //----------------------//
+    /**
+     * Make what the wiggle of an arpeggio is misread as give way to it: a hollow head of poor
+     * own grade on its top, the stem its line makes, and their chord.
+     * <p>
+     * Otherwise the stem, supported by its head, wins over the arpeggio and a false note is
+     * played before the chord (Liszt's fourth Consolation bar 2 on a scan).
+     */
+    private void detectArpeggioPieces ()
+    {
+        for (Inter inter : sig.inters(ArpeggiatoInter.class)) {
+            if (inter.isRemoved()
+                    || (inter.getGrade() < constants.minArpeggioPieceGrade.getValue())) {
+                continue;
+            }
+
+            final Rectangle box = inter.getBounds();
+            final Set<Inter> pieces = new LinkedHashSet<>();
+
+            for (Inter h : sig.inters(HeadInter.class)) {
+                if (!h.isRemoved() && isArpeggioPiece((HeadInter) h, box)) {
+                    pieces.add(h);
+                }
+            }
+
+            if (pieces.isEmpty()) {
+                continue;
+            }
+
+            final Rectangle wide = new Rectangle(box);
+            wide.grow(constants.arpeggioPieceMargin.getValue(),
+                    constants.arpeggioPieceMargin.getValue());
+
+            for (Inter piece : new ArrayList<>(pieces)) {
+                final HeadInter head = (HeadInter) piece;
+
+                for (StemInter stem : head.getStems()) {
+                    if (wide.contains(stem.getBounds()) && pieces.containsAll(stem.getHeads())) {
+                        pieces.add(stem);
+                    }
+                }
+
+                final HeadChordInter chord = head.getChord();
+
+                if ((chord != null) && pieces.containsAll(chord.getNotes())) {
+                    pieces.add(chord);
+                }
+            }
+
+            for (Inter piece : pieces) {
+                logger.debug("{} takes {} as a piece of it", inter, piece);
+                piece.decrease(1.0);
+            }
+        }
+    }
+
+    //-----------------//
+    // isArpeggioPiece //
+    //-----------------//
+    /**
+     * Report whether the head is a hollow head of poor own grade that starts on the wiggle of
+     * an arpeggio, within its height.
+     *
+     * @param head the head to check
+     * @param box  the arpeggio bounds
+     * @return true if so
+     */
+    private static boolean isArpeggioPiece (HeadInter head,
+                                            Rectangle box)
+    {
+        if ((head.getShape() != Shape.NOTEHEAD_VOID) || (head.getGrade() <= 0)
+                || (head.getGrade() >= constants.maxArpeggioPieceHeadGrade.getValue())) {
+            return false;
+        }
+
+        final Rectangle hb = head.getBounds();
+        final int margin = constants.arpeggioPieceMargin.getValue();
+        final double cy = hb.getCenterY();
+
+        return (hb.x >= (box.x - margin)) && (hb.x <= (box.x + box.width))
+                && (cy >= box.y) && (cy <= (box.y + box.height));
+    }
+
     //----------------//
     // detectOverlaps //
     //----------------//
@@ -2190,6 +2276,7 @@ public class SigReducer
                 .sorted(Inters.byAbscissa) //
                 .collect(Collectors.toList());
         detectOverlaps(filtered);
+        detectArpeggioPieces();
 
         // Inters that conflict with frozen inters must be deleted
         adapter.checkFrozens();
@@ -2732,6 +2819,19 @@ public class SigReducer
         private final Scale.Fraction maxTupletSlurWidth = new Scale.Fraction(
                 3,
                 "Maximum width for slur around tuplet");
+
+        private final Constant.Ratio minArpeggioPieceGrade = new Constant.Ratio(
+                0.6,
+                "Minimum grade of an arpeggio to take the poor heads on its wiggle as pieces of it");
+
+        private final Constant.Ratio maxArpeggioPieceHeadGrade = new Constant.Ratio(
+                0.4,
+                "Maximum own grade of a hollow head read on the wiggle of an arpeggio");
+
+        private final Constant.Integer arpeggioPieceMargin = new Constant.Integer(
+                "pixels",
+                2,
+                "Margin around an arpeggio to hold the pieces of it");
 
         private final Constant.Ratio minIou = new Constant.Ratio(
                 0.05,
