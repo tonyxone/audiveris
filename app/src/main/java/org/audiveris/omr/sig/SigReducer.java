@@ -1436,6 +1436,7 @@ public class SigReducer
                 if ((other instanceof HeadInter) && !other.isRemoved() && (other.getGrade() > 0)
                         && isAlterPiece(other, alter) && !(alter.overlaps(other) && other
                                 .overlaps(alter))) {
+                    logger.debug("{} takes {} as a piece of it", alter, other);
                     other.decrease(1.0);
                 }
             }
@@ -1684,6 +1685,13 @@ public class SigReducer
     private static boolean isAlterPiece (Inter inter,
                                          AlterInter alter)
     {
+        // A poor accidental may be a mere blend of a real note and its neighbors: the weak head
+        // of a dotted half with the accent below it (Winter Wind etude bar 8), or with the flat
+        // before it (Clair de Lune bar 59)
+        if (alter.getGrade() < constants.minAlterPieceGrade.getValue()) {
+            return false;
+        }
+
         if (inter instanceof HeadInter) {
             // A staff line may cut the accidental short of the bowl read as a head: the head
             // center within half an interline of it is enough (Pathetique first movement, bar
@@ -2812,6 +2820,10 @@ public class SigReducer
         private final Constant.Ratio maxAlterPieceHeadGrade = new Constant.Ratio(
                 0.4,
                 "Maximum own grade of a hollow head read on the strokes of an accidental");
+
+        private final Constant.Ratio minAlterPieceGrade = new Constant.Ratio(
+                0.35,
+                "Minimum grade of an accidental to take the inters on its strokes as pieces of it");
 
         private final Scale.Fraction maxTwinShift = new Scale.Fraction(
                 0.15,
