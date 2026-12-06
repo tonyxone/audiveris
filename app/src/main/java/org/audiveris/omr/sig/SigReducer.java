@@ -418,16 +418,26 @@ public class SigReducer
     //---------------------//
     /**
      * Tell whether all the heads on the stems of a beam are small ones.
+     * <p>
+     * A standard head twinned with a better small head on the same stem does not count: on a scan
+     * a small head is also matched, more poorly, as a standard head, which must not make the beam
+     * defeat the small heads (the cadenza of Chopin's Nocturne op. 9 no. 2 on a scan).
+     * Nor does a very weak standard head on a stem that bears a better small head: a ghost read
+     * along a grace stem (the grace arpeggios of Mozart's Rondo alla Turca on a scan).
      */
     private boolean bearsOnlySmallHeads (AbstractBeamInter beam)
     {
         boolean any = false;
 
         for (StemInter stem : beam.getStems()) {
-            for (Relation rel : sig.getRelations(stem, HeadStemRelation.class)) {
-                final Inter head = sig.getOppositeInter(stem, rel);
+            final List<Inter> heads = new ArrayList<>();
 
-                if (!head.getShape().isSmallHead()) {
+            for (Relation rel : sig.getRelations(stem, HeadStemRelation.class)) {
+                heads.add(sig.getOppositeInter(stem, rel));
+            }
+
+            for (Inter head : heads) {
+                if (!head.getShape().isSmallHead() && !hasBetterSmallTwin(head, heads)) {
                     return false;
                 }
 
@@ -436,6 +446,29 @@ public class SigReducer
         }
 
         return any;
+    }
+
+    //--------------------//
+    // hasBetterSmallTwin //
+    //--------------------//
+    /**
+     * Tell whether a standard head gives way to a small head of better grade among the provided
+     * heads of the same stem: a small head it overlaps, or any small head if it is very weak.
+     */
+    private static boolean hasBetterSmallTwin (Inter head,
+                                               List<Inter> heads)
+    {
+        final Rectangle box = head.getBounds();
+        final boolean weak = head.getGrade() < constants.maxGhostHeadGrade.getValue();
+
+        for (Inter other : heads) {
+            if (other.getShape().isSmallHead() && (other.getGrade() > head.getGrade())
+                    && (weak || box.intersects(other.getBounds()))) {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     //---------------------//
@@ -2740,6 +2773,10 @@ public class SigReducer
         private final Constant.Ratio maxThinBeamRatio = new Constant.Ratio(
                 0.75,
                 "Maximum thickness ratio of a standard beam that may bear small heads");
+
+        private final Constant.Ratio maxGhostHeadGrade = new Constant.Ratio(
+                0.3,
+                "Maximum grade of a standard head ignored on a stem bearing a better small head");
     }
 
     //------------------//
