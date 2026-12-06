@@ -873,6 +873,12 @@ public class SymbolsBuilder
             }
         }
 
+        // A vector PDF tells where it draws accidentals: an arpeggio wiggle before a chord can
+        // match a sharp as well (Debussy's second Arabesque bar 11, at .16)
+        if (VectorChecker.drawsNoAccidental(glyph, system.getSheet())) {
+            return evals;
+        }
+
         final int interline = staff.getSpecificInterline();
         final Rectangle box = glyph.getBounds();
 

@@ -567,6 +567,26 @@ public abstract class VectorChecker
         return false;
     }
 
+    //-------------------//
+    // drawsNoAccidental //
+    //-------------------//
+    /**
+     * Tell whether the page is read from a vector PDF which draws no accidental over a glyph.
+     *
+     * @param glyph the glyph
+     * @param sheet the containing sheet
+     * @return false if the page is not read from a vector PDF or draws an accidental there
+     */
+    public static boolean drawsNoAccidental (Glyph glyph,
+                                             Sheet sheet)
+    {
+        final VectorSymbols vectorSymbols = VectorSymbols.of(sheet);
+
+        return !vectorSymbols.isEmpty() && vectorSymbols.intersected(
+                Category.ACCIDENTAL,
+                glyph.getBounds()).isEmpty();
+    }
+
     //-----------//
     // isOnDigit //
     //-----------//
