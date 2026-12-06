@@ -284,6 +284,10 @@ public class BlackHeadSizer
      * A page of a known font tells its small heads itself: a few grace notes, as the beamed
      * pairs of the third movement of Beethoven's Pathetique sonata, are too few spots for the
      * quorum.
+     * <p>
+     * On a scan, a page with only a few grace notes (Brahms waltz op. 39 no. 10, Mozart's
+     * Sonata facile) shows only a few such spots, hence a low quorum. Small heads read on such a
+     * page where there are none give way to standard heads in NoteHeadsBuilder.
      *
      * @param spots the black spots of the sheet
      */
@@ -339,7 +343,11 @@ public class BlackHeadSizer
 
         logger.debug("Small black head spots: {}", count);
 
-        if (count >= constants.smallHeadsQuorum.getValue()) {
+        final int quorum = VectorSymbols.of(sheet).isEmpty()
+                ? constants.scanSmallHeadsQuorum.getValue()
+                : constants.smallHeadsQuorum.getValue();
+
+        if (count >= quorum) {
             logger.info("{} small black head spots, small heads enabled", count);
             param.setSpecific(true);
         }
@@ -453,6 +461,11 @@ public class BlackHeadSizer
                 "glyphs",
                 10,
                 "Minimum count of small black head spots to enable small heads");
+
+        private final Constant.Integer scanSmallHeadsQuorum = new Constant.Integer(
+                "glyphs",
+                3,
+                "Minimum count of small black head spots to enable small heads on a scan");
     }
 
     //------------//

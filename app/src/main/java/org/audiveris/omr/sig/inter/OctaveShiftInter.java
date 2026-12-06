@@ -151,6 +151,13 @@ public class OctaveShiftInter
     private static final Pattern DASHED_OCTAVE_WORD = Pattern.compile(
             "\\(?(8|15|22)(va|vb|ma|mb|ba)?\\)?['\"`\u2018\u2019\u201C\u201D.,_~\\-\u2013\u2014]{3,}.*");
 
+    /**
+     * A full octave value followed by specks the text recognition took in, as "8va_." where a
+     * tenuto lies under the "8va" of Debussy's Clair de lune, bar 25, on a scan.
+     */
+    private static final Pattern SPECKED_OCTAVE_WORD = Pattern.compile(
+            "\\(?(8|15|22)(va|vb|ma|mb|ba)\\)?['\"`\u2018\u2019\u201C\u201D.,_~\\-\u2013\u2014]+");
+
     /** For comparing interpretations by increasing staff id. */
     public static final Comparator<Inter> byStaffId = (Inter i1,
                                                        Inter i2) -> Integer.compare(
@@ -1166,8 +1173,13 @@ public class OctaveShiftInter
                     continue;
                 }
             } else {
-                // The value may come with the dashes of its line, and with what lies beyond
+                // The value may come with the dashes of its line, and with what lies beyond,
+                // or with a few specks
                 matcher = DASHED_OCTAVE_WORD.matcher(word.getValue());
+
+                if (!matcher.matches()) {
+                    matcher = SPECKED_OCTAVE_WORD.matcher(word.getValue());
+                }
 
                 if (!matcher.matches() || ((glyph = leadingPiece(glyph, word.getValue(), sheet)) == null)) {
                     continue;
