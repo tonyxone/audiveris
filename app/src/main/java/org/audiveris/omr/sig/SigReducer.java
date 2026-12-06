@@ -1416,6 +1416,33 @@ public class SigReducer
         return Collections.emptySet();
     }
 
+    //-------------------//
+    // detectAlterPieces //
+    //-------------------//
+    /**
+     * Make the poor hollow heads read on the bowl of an accidental give way to it, when a staff
+     * line cut the accidental so short that their cores do not overlap.
+     *
+     * @param inters the inters to check, sorted by abscissa
+     */
+    private void detectAlterPieces (List<Inter> inters)
+    {
+        for (Inter inter : inters) {
+            if (!(inter instanceof AlterInter alter) || alter.isRemoved()) {
+                continue;
+            }
+
+            for (Inter other : inters) {
+                if ((other instanceof HeadInter) && !other.isRemoved() && (other.getGrade() > 0)
+                        && isAlterPiece(other, alter) && !(alter.overlaps(other) && other
+                                .overlaps(alter))) {
+                    logger.debug("{} takes {} as a piece of it", alter, other);
+                    other.decrease(1.0);
+                }
+            }
+        }
+    }
+
     //----------------//
     // detectOverlaps //
     //----------------//
@@ -1573,6 +1600,15 @@ public class SigReducer
             left.decrease(1.0);
         }
 
+        // An accidental misread piece by piece: its strokes as poor hollow heads on the stem its
+        // vertical stroke makes, its bars as ledgers. Each lies within the accidental, so it
+        // gives way (Chopin's Fantaisie-Impromptu bar 8 on a scan: the sharp of a B sharp).
+        if ((left instanceof AlterInter leftAlter) && isAlterPiece(right, leftAlter)) {
+            right.decrease(1.0);
+        } else if ((right instanceof AlterInter rightAlter) && isAlterPiece(left, rightAlter)) {
+            left.decrease(1.0);
+        }
+
         // If there is no support between left & right, insert an exclusion
         final SIGraph leftSig = left.getSig();
 
@@ -1632,6 +1668,65 @@ public class SigReducer
         }
 
         return best;
+    }
+
+    //--------------//
+    // isAlterPiece //
+    //--------------//
+    /**
+     * Report whether the inter lies within the accidental and is a hollow head of poor own
+     * grade, a chord or stem of such heads only, or a ledger: what the strokes of an accidental
+     * can be misread as.
+     *
+     * @param inter the inter to check
+     * @param alter the accidental overlapping the inter
+     * @return true if so
+     */
+    private static boolean isAlterPiece (Inter inter,
+                                         AlterInter alter)
+    {
+        // A poor accidental may be a mere blend of a real note and its neighbors: the weak head
+        // of a dotted half with the accent below it (Winter Wind etude bar 8), or with the flat
+        // before it (Clair de Lune bar 59)
+        if (alter.getGrade() < constants.minAlterPieceGrade.getValue()) {
+            return false;
+        }
+
+        if (inter instanceof HeadInter) {
+            // A staff line may cut the accidental short of the bowl read as a head: the head
+            // center within half an interline of it is enough (Pathetique first movement, bar
+            // 104 on a scan: the flats of two D flats)
+            final Staff staff = alter.getStaff();
+            final int margin = (staff != null) ? Math.max(1, staff.getSpecificInterline() / 2) : 1;
+            final Rectangle wide = alter.getBounds();
+            wide.grow(1, margin);
+
+            return wide.contains(inter.getCenter()) && (inter.getShape() == Shape.NOTEHEAD_VOID)
+                    && (inter.getGrade() < constants.maxAlterPieceHeadGrade.getValue());
+        }
+
+        final Rectangle box = alter.getBounds();
+        box.grow(1, 1);
+
+        if (!box.contains(inter.getBounds())) {
+            return false;
+        }
+
+        if (inter instanceof LedgerInter) {
+            return true;
+        }
+
+        final Collection<? extends Inter> heads;
+
+        if (inter instanceof StemInter stem) {
+            heads = stem.getHeads();
+        } else if (inter instanceof HeadChordInter chord) {
+            heads = chord.getNotes();
+        } else {
+            return false;
+        }
+
+        return !heads.isEmpty() && heads.stream().allMatch(h -> isAlterPiece(h, alter));
     }
 
     //-------------//
@@ -2190,6 +2285,7 @@ public class SigReducer
                 .sorted(Inters.byAbscissa) //
                 .collect(Collectors.toList());
         detectOverlaps(filtered);
+        detectAlterPieces(filtered);
 
         // Inters that conflict with frozen inters must be deleted
         adapter.checkFrozens();
@@ -2721,6 +2817,14 @@ public class SigReducer
     private static class Constants
             extends ConstantSet
     {
+        private final Constant.Ratio maxAlterPieceHeadGrade = new Constant.Ratio(
+                0.4,
+                "Maximum own grade of a hollow head read on the strokes of an accidental");
+
+        private final Constant.Ratio minAlterPieceGrade = new Constant.Ratio(
+                0.35,
+                "Minimum grade of an accidental to take the inters on its strokes as pieces of it");
+
         private final Scale.Fraction maxTwinShift = new Scale.Fraction(
                 0.15,
                 "Maximum shift between the centers of two heads read at the same place");
