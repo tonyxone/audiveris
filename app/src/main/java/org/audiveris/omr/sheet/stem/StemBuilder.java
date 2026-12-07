@@ -1173,8 +1173,14 @@ public class StemBuilder
                 }
 
                 if (ev.contrib > maxGap) {
-                    if (lengthMap.get(maxStemProfile) == null) {
-                        lengthMap.put(maxStemProfile, getLengthAt(i - 1));
+                    // No profile goes past this gap, not even one above maxStemProfile, which
+                    // a head may still ask for (Debussy's second Arabesque on a scan, page 1)
+                    final int length = getLengthAt(i - 1);
+
+                    for (int prof : gapMap.keySet()) {
+                        if (lengthMap.get(prof) == null) {
+                            lengthMap.put(prof, length);
+                        }
                     }
 
                     return;
