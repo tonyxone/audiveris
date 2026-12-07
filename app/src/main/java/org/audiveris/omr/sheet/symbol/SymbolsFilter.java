@@ -46,6 +46,7 @@ import org.audiveris.omr.sheet.Sheet;
 import org.audiveris.omr.sheet.SystemInfo;
 import org.audiveris.omr.sheet.SystemManager;
 import org.audiveris.omr.sheet.note.NoteHeadsBuilder;
+import org.audiveris.omr.sheet.vector.VectorSymbols;
 import org.audiveris.omr.sheet.ui.ImageView;
 import org.audiveris.omr.sheet.ui.PixelBoard;
 import org.audiveris.omr.sheet.ui.ScrollImageView;
@@ -246,6 +247,14 @@ public class SymbolsFilter
                 0.46,
                 "Minimum grade to hide a small head");
 
+        private final Constant.Ratio maxRestStrokeGrade = new Constant.Ratio(
+                0.5,
+                "Maximum grade of a stem of small heads that may be a stroke of a rest");
+
+        private final Scale.Fraction maxRestStrokeLength = new Scale.Fraction(
+                2.0,
+                "Maximum length of a stem of small heads that may be a stroke of a rest");
+
         private final Constant.Ratio minStemContextualGrade = new Constant.Ratio(
                 0.7,
                 "Minimum contextual grade to hide a stem");
@@ -410,6 +419,52 @@ public class SymbolsFilter
                     && (inter.getBestGrade() < constants.minHeadContextualGrade.getValue());
         }
 
+        //--------------//
+        // isRestStroke //
+        //--------------//
+        /**
+         * Report whether, on a scan, the inter is a short and poor stem bearing only small heads
+         * and no beam, or such a stem's small head or chord.
+         * <p>
+         * The strokes of a scanned quarter rest fit small heads on a stem: erasing them leaves no
+         * rest to find (159 of the 335 quarter rests of Chopin's first Ballade on a scan). A grace
+         * stem is longer and better.
+         *
+         * @param inter the inter to check
+         * @return true for such a stem, head or chord
+         */
+        private boolean isRestStroke (Inter inter)
+        {
+            if (inter instanceof HeadChordInter chord) {
+                final List<? extends Inter> notes = chord.getNotes();
+
+                return !notes.isEmpty() && notes.stream().allMatch(this::isRestStroke);
+            }
+
+            if (inter instanceof HeadInter head) {
+                final Set<StemInter> stems = head.getStems();
+
+                return head.getShape().isSmallHead() && !stems.isEmpty()
+                        && stems.stream().allMatch(this::isRestStroke);
+            }
+
+            if (!(inter instanceof StemInter stem)) {
+                return false;
+            }
+
+            if ((stem.getGrade() >= constants.maxRestStrokeGrade.getValue())
+                    || (stem.getBounds().height >= sheet.getScale().toPixels(
+                            constants.maxRestStrokeLength))
+                    || !stem.getBeams().isEmpty()) {
+                return false;
+            }
+
+            final Set<HeadInter> heads = stem.getHeads();
+
+            return !heads.isEmpty() && heads.stream().allMatch(h -> h.getShape().isSmallHead())
+                    && VectorSymbols.of(sheet).isEmpty();
+        }
+
         //------------//
         // isClefCurl //
         //------------//
@@ -514,7 +569,7 @@ public class SymbolsFilter
 
                     // Likewise for a weak hollow or small head and its stem: the curl and line of
                     // a treble clef change fit them, and erasing them leaves no clef to find.
-                    if (isWeakHead(inter) || isClefCurl(inter)) {
+                    if (isWeakHead(inter) || isClefCurl(inter) || isRestStroke(inter)) {
                         continue;
                     }
 

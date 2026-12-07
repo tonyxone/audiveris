@@ -46,7 +46,9 @@ import java.awt.Rectangle;
 import java.awt.geom.Point2D;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Set;
 
 import javax.xml.bind.annotation.XmlRootElement;
 
@@ -191,7 +193,8 @@ public class RestInter
         final int left = measure.getAbscissa(HorizontalSide.LEFT, restStaff);
         final int right = measure.getAbscissa(HorizontalSide.RIGHT, restStaff);
         final List<Inter> measureChords = Inters.inters(systemHeadChords, (Inter inter) -> {
-            if (inter.getStaff() != restStaff) {
+            // A small chord taken by a rest just before is gone
+            if (inter.isRemoved() || (inter.getStaff() != restStaff)) {
                 return false;
             }
 
@@ -200,7 +203,16 @@ public class RestInter
             return (center.x > left) && (center.x <= right); // Away from left, include right
         });
 
+        final List<Inter> pieces = new ArrayList<>();
+
         for (Inter chord : measureChords) {
+            // A small chord made of the strokes of the rest itself does not count
+            if ((chord instanceof SmallChordInter) && isPieceOf(chord, glyphBox)) {
+                pieces.add(chord);
+
+                continue;
+            }
+
             if (fatBox.intersects(chord.getBounds())) {
                 double dx = chord.getCenter2D().getX() - restCenter.getX();
 
@@ -220,7 +232,74 @@ public class RestInter
         RestInter restInter = new RestInter(glyph, shape, grade, restStaff, restPitch);
         restStaff.addNote(restInter);
 
+        // A good rest takes the small chords made of its strokes, with their heads and stems
+        if (grade >= constants.minPieceTakerGrade.getValue()) {
+            for (Inter piece : pieces) {
+                removePiece((HeadChordInter) piece);
+            }
+        }
+
         return restInter;
+    }
+
+    //-------------//
+    // removePiece //
+    //-------------//
+    /**
+     * Remove a small chord made of the strokes of a rest, with its heads, and the stems that
+     * bear no other head.
+     *
+     * @param chord the small chord to remove
+     */
+    private static void removePiece (HeadChordInter chord)
+    {
+        final List<Inter> notes = new ArrayList<>(chord.getNotes());
+        final Set<Inter> stems = new LinkedHashSet<>();
+
+        for (Inter note : notes) {
+            if (note instanceof HeadInter head) {
+                for (StemInter stem : head.getStems()) {
+                    if (notes.containsAll(stem.getHeads())) {
+                        stems.add(stem);
+                    }
+                }
+            }
+        }
+
+        logger.debug("{} taken as strokes of a rest", chord);
+
+        for (Inter stem : stems) {
+            stem.remove();
+        }
+
+        for (Inter note : notes) {
+            note.remove();
+        }
+
+        if (!chord.isRemoved()) {
+            chord.remove();
+        }
+    }
+
+    //-----------//
+    // isPieceOf //
+    //-----------//
+    /**
+     * Report whether a chord lies within the box of a rest glyph, give or take a pixel or two.
+     * <p>
+     * On a scan, the strokes of a quarter rest fit small heads on a short stem.
+     *
+     * @param chord    the chord to check
+     * @param glyphBox the rest glyph bounds
+     * @return true if so
+     */
+    private static boolean isPieceOf (Inter chord,
+                                      Rectangle glyphBox)
+    {
+        final Rectangle box = new Rectangle(glyphBox);
+        box.grow(constants.restPieceMargin.getValue(), constants.restPieceMargin.getValue());
+
+        return box.contains(chord.getBounds());
     }
 
     //----------//
@@ -320,6 +399,15 @@ public class RestInter
                 "PitchPosition",
                 2.0,
                 "Maximum absolute pitch position for a rest to avoid additional checks");
+
+        private final Constant.Ratio minPieceTakerGrade = new Constant.Ratio(
+                0.6,
+                "Minimum grade of a rest to take the small chords made of its strokes");
+
+        private final Constant.Integer restPieceMargin = new Constant.Integer(
+                "pixels",
+                2,
+                "Margin around a rest glyph for a small chord to be a piece of it");
 
         private final Scale.Fraction minInterChordDx = new Scale.Fraction(
                 0.5,
