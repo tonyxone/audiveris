@@ -255,7 +255,7 @@ public class SymbolsFilter
                 "Minimum contextual grade to hide a hollow head of poor own grade");
 
         private final Constant.Ratio minPoorVoidHeadStemGrade = new Constant.Ratio(
-                0.64,
+                0.72,
                 "Minimum stem grade to hide a hollow head of poor own grade");
 
         private final Constant.Ratio minStemContextualGrade = new Constant.Ratio(
@@ -435,7 +435,9 @@ public class SymbolsFilter
             // A stem may lift a poor hollow match, often a piece of a clef change, above the
             // contextual limit (Mozart K. 545 bar 17 on a scan: small treble clef read as two
             // hollow heads on a stem the clef line makes). A poor own grade then needs a better
-            // context, or a stem that is a good one.
+            // context, or a stem that is a good one. The stem the line of a clef makes may grade
+            // up to .72 (Toccata in D minor, Pathetique sonata, Italian Concerto, on scans), while
+            // the stem of a real poor hollow head grades .74 and up.
             if (ctxGrade < constants.minPoorVoidHeadContextualGrade.getValue()) {
                 return true;
             }
