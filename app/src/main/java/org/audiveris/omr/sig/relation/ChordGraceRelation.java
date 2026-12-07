@@ -100,6 +100,20 @@ public class ChordGraceRelation
         return (Scale.Fraction) constants.getConstant(constants.yGapMax, profile);
     }
 
+    //-----------------------//
+    // getBeamedYGapMaximum //
+    //-----------------------//
+    /**
+     * Report the maximum vertical distance between the last head of a beamed group of graces
+     * and the head of its standard chord.
+     *
+     * @return the maximum distance, as a fraction of interline
+     */
+    public static Scale.Fraction getBeamedYGapMaximum ()
+    {
+        return constants.beamedYGapMax;
+    }
+
     //~ Inner Classes ------------------------------------------------------------------------------
 
     //-----------//
@@ -119,5 +133,9 @@ public class ChordGraceRelation
         private final Scale.Fraction yGapMax = new Scale.Fraction(
                 1.5,
                 "Maximum vertical distance between grace & head centers");
+
+        private final Scale.Fraction beamedYGapMax = new Scale.Fraction(
+                2.0,
+                "Maximum vertical distance between beamed grace & head centers");
     }
 }

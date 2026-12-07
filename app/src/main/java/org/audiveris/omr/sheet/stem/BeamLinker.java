@@ -794,6 +794,30 @@ public class BeamLinker
         return constants.allowSmallHeadOnStandardBeam.isSet();
     }
 
+    //------------//
+    // isCueThick //
+    //------------//
+    /**
+     * Tell whether a standard beam is thin enough to be a cue beam, which may then bear
+     * small heads.
+     * <p>
+     * On a scan, the beams of graces are often taken for standard beams, at about .85 of the
+     * standard beam thickness, while the small beams read are .75 to .85 thick and nearly all
+     * standard beams .9 or more (Mozart's Rondo alla turca: its beamed arpeggio graces).
+     *
+     * @param beam  the standard beam
+     * @param scale the sheet scale
+     * @return true if so
+     */
+    public static boolean isCueThick (AbstractBeamInter beam,
+                                      Scale scale)
+    {
+        final Integer thickness = scale.getBeamThickness();
+
+        return (thickness != null)
+                && (beam.getHeight() <= (thickness * constants.maxCueBeamRatio.getValue()));
+    }
+
     //~ Inner Classes ------------------------------------------------------------------------------
 
     //---------//
@@ -1357,9 +1381,9 @@ public class BeamLinker
                     final HeadInter head = (HeadInter) hInter;
                     final Shape headShape = head.getShape();
 
-                    // Small heads may not be allowed on standard beams
+                    // Small heads may not be allowed on standard beams, unless thin enough
                     if (!allowSmallHeadOnStandardBeam()) {
-                        if (headShape.isSmallHead() && !beam.isSmall()) {
+                        if (headShape.isSmallHead() && !beam.isSmall() && !isCueThick(beam, scale)) {
                             if (beam.isVip() || head.isVip()) {
                                 logger.info("VIP no size match between {} and {}", beam, head);
                             }
@@ -1425,9 +1449,14 @@ public class BeamLinker
                         GeoOrder.NONE,
                         box);
 
+                // A standard void head may also hide a small filled head, when the beam is thin
+                // enough to bear it (beamed graces on a scan, Mozart's Rondo alla turca bar 28)
+                final boolean smallToo = !small && isCueThick(beam, scale);
+
                 for (Inter inter : overlaps) {
                     if ((inter == head) || inter.isRemoved() || ShapeSet.HalfHeads.contains(inter
-                            .getShape()) || (inter.getShape().isSmallHead() != small)
+                            .getShape()) || ((inter.getShape().isSmallHead() != small)
+                                    && !(smallToo && inter.getShape().isSmallHead()))
                             || (inter.getGrade() < minGrade)) {
                         continue;
                     }
@@ -1866,6 +1895,10 @@ public class BeamLinker
         private final Constant.Boolean allowSmallHeadOnStandardBeam = new Constant.Boolean(
                 false,
                 "Should we allow small heads linked with standard beams?");
+
+        private final Constant.Ratio maxCueBeamRatio = new Constant.Ratio(
+                0.88,
+                "Maximum thickness ratio of a standard beam that may bear small heads");
 
         private final Constant.Ratio minFilledHeadAdvantage = new Constant.Ratio(
                 0.3,

@@ -163,7 +163,15 @@ public class SmallChordInter
 
         final Scale scale = system.getSheet().getScale();
         final int maxDx = scale.toPixels(ChordGraceRelation.getXOutGapMaximum(profile));
-        final int maxDy = scale.toPixels(ChordGraceRelation.getYGapMaximum(profile));
+        final int stdMaxDy = scale.toPixels(ChordGraceRelation.getYGapMaximum(profile));
+
+        // A beamed group of graces, as an arpeggio, may end further from its chord head
+        // (Mozart's Rondo alla turca: E-G-B before an E, 1.5 interline above)
+        final boolean beamed = (sig != null) && (getBeamGroup() != null);
+        final int maxDy = beamed ? Math.max(
+                stdMaxDy,
+                scale.toPixels(ChordGraceRelation.getBeamedYGapMaximum())) : stdMaxDy;
+        final double yRatio = (double) stdMaxDy / maxDy;
         final Rectangle luBox = new Rectangle(headCenter);
         final boolean isDrum = staff.getPart().isDrumPart();
         luBox.grow(0, isDrum ? maxDy / 2 : maxDy);
@@ -200,7 +208,7 @@ public class SmallChordInter
             final double xGap = Math.abs(vector.x);
             final double yGap = Math.abs(vector.y);
             final ChordGraceRelation rel = new ChordGraceRelation();
-            rel.setOutGaps(scale.pixelsToFrac(xGap), scale.pixelsToFrac(yGap), profile);
+            rel.setOutGaps(scale.pixelsToFrac(xGap), scale.pixelsToFrac(yGap * yRatio), profile);
 
             if (rel.getGrade() >= rel.getMinGrade()) {
                 if ((bestRel == null) || (bestDist > dist)) {
