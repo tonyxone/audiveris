@@ -341,6 +341,7 @@ public class SymbolsBuilder
         }
 
         final Shape clefChange = isTrebleClefChange(glyph, closestStaff) ? Shape.G_CLEF_SMALL
+                : isBassClefChange(glyph, closestStaff, evals) ? Shape.F_CLEF_SMALL
                 : drawnClefChange(glyph, closestStaff, evals);
 
         if (clefChange != null) {
@@ -906,6 +907,64 @@ public class SymbolsBuilder
         return shape;
     }
 
+    //------------------//
+    // isBassClefChange //
+    //------------------//
+    /**
+     * Tell whether a glyph is the small bass clef of a clef change within a staff, on a scan.
+     * <p>
+     * The classifier reads most of them at about 0.7, but some only at 0.35 to 0.48, too low to
+     * be kept, and may prefer a time digit 9 (Beethoven's Pathetique sonata, first movement, page
+     * 2 on a scan). Such a glyph, with an F clef among its evaluations, is a clef change if it
+     * has the dimensions of one and stands where it does: from the top line of the staff down to
+     * a bit more than one interline above its bottom line. A time digit is shorter and ends on the
+     * middle line.
+     *
+     * @param glyph the glyph to check
+     * @param staff the closest staff
+     * @param evals the classifier evaluations of the glyph
+     * @return true if so
+     */
+    private boolean isBassClefChange (Glyph glyph,
+                                      Staff staff,
+                                      Evaluation[] evals)
+    {
+        if (!VectorSymbols.of(sheet).isEmpty() || (glyph.getLeft() <= staff.getHeaderStop())) {
+            return false;
+        }
+
+        final Rectangle box = glyph.getBounds();
+        final double interline = sheet.getInterline();
+        final double width = box.width / interline;
+        final double height = box.height / interline;
+
+        if ((width < constants.minBassClefChangeWidth.getValue())
+                || (width > constants.maxBassClefChangeWidth.getValue())
+                || (height < constants.minBassClefChangeHeight.getValue())
+                || (height > constants.maxBassClefChangeHeight.getValue())) {
+            return false;
+        }
+
+        final double centerX = box.x + (box.width / 2.0);
+        final double above = (staff.getFirstLine().yAt(centerX) - box.y) / interline;
+        final double rise = (staff.getLastLine().yAt(centerX) - (box.y + box.height)) / interline;
+
+        if ((Math.abs(above) > constants.maxBassClefChangeTopShift.getValue())
+                || (rise < constants.minBassClefChangeRise.getValue())
+                || (rise > constants.maxBassClefChangeRise.getValue())) {
+            return false;
+        }
+
+        for (Evaluation eval : evals) {
+            if (((eval.shape == Shape.F_CLEF) || (eval.shape == Shape.F_CLEF_SMALL))
+                    && (eval.grade >= constants.minBassClefChangeEval.getValue())) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
     //--------------------//
     // isTrebleClefChange //
     //--------------------//
@@ -1235,6 +1294,38 @@ public class SymbolsBuilder
         private final Constant.Ratio drawnTimeGrade = new Constant.Ratio(
                 0.9,
                 "Grade given to a time signature that the PDF draws");
+
+        private final Scale.Fraction minBassClefChangeWidth = new Scale.Fraction(
+                1.7,
+                "Minimum width of a small bass clef on a scan");
+
+        private final Scale.Fraction maxBassClefChangeWidth = new Scale.Fraction(
+                2.5,
+                "Maximum width of a small bass clef on a scan");
+
+        private final Scale.Fraction minBassClefChangeHeight = new Scale.Fraction(
+                2.2,
+                "Minimum height of a small bass clef on a scan");
+
+        private final Scale.Fraction maxBassClefChangeHeight = new Scale.Fraction(
+                3.0,
+                "Maximum height of a small bass clef on a scan");
+
+        private final Scale.Fraction maxBassClefChangeTopShift = new Scale.Fraction(
+                0.4,
+                "Maximum shift of the top of a small bass clef from the top line of its staff");
+
+        private final Scale.Fraction minBassClefChangeRise = new Scale.Fraction(
+                0.9,
+                "Minimum gap from the bottom of a small bass clef up from the bottom line of its staff");
+
+        private final Scale.Fraction maxBassClefChangeRise = new Scale.Fraction(
+                1.8,
+                "Maximum gap from the bottom of a small bass clef up from the bottom line of its staff");
+
+        private final Constant.Ratio minBassClefChangeEval = new Constant.Ratio(
+                0.3,
+                "Minimum classifier grade of an F clef for a small bass clef change on a scan");
 
         private final Constant.Ratio clefChangeGrade = new Constant.Ratio(
                 0.8,
