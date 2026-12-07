@@ -409,8 +409,7 @@ public class SigReducer
      */
     private boolean isThin (AbstractBeamInter beam)
     {
-        return beam.getHeight() < (scale.getBeamThickness() * constants.maxThinBeamRatio
-                .getValue());
+        return BeamLinker.isCueThick(beam, scale);
     }
 
     //---------------------//
@@ -2736,10 +2735,6 @@ public class SigReducer
         private final Constant.Ratio ledgerVerticalMarginRatio = new Constant.Ratio(
                 0.33,
                 "Ratio of staff interline to fix shared ledgers");
-
-        private final Constant.Ratio maxThinBeamRatio = new Constant.Ratio(
-                0.75,
-                "Maximum thickness ratio of a standard beam that may bear small heads");
     }
 
     //------------------//
