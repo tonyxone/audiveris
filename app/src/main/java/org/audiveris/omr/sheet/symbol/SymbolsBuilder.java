@@ -340,6 +340,35 @@ public class SymbolsBuilder
             createdInters.add(time);
         }
 
+        // On a scan, the classifier scores an eighth or 32nd rest too low to be kept, sometimes
+        // below the minimum grade, though it is its first choice: one with the dimensions of such
+        // a rest, within its staff, is kept
+        final Shape scannedRest = scannedRestShape(glyph, closestStaff);
+
+        if ((scannedRest != null) && ((evals.length == 0) || ((evals[0].shape == scannedRest)
+                && (evals[0].grade < constants.scannedRestGrade.getValue())))) {
+            final Evaluation[] firsts = (evals.length > 0) ? evals
+                    : classifier.evaluate(
+                            glyph,
+                            system,
+                            1,
+                            0.0,
+                            EnumSet.of(Classifier.Condition.CHECKED));
+
+            if ((firsts.length > 0) && (firsts[0].shape == scannedRest)) {
+                final Evaluation rest = new Evaluation(
+                        scannedRest,
+                        constants.scannedRestGrade.getValue());
+
+                if (evals.length > 0) {
+                    evals = evals.clone();
+                    evals[0] = rest;
+                } else {
+                    evals = new Evaluation[]{rest};
+                }
+            }
+        }
+
         final Shape clefChange = isTrebleClefChange(glyph, closestStaff) ? Shape.G_CLEF_SMALL
                 : drawnClefChange(glyph, closestStaff, evals);
 
@@ -906,6 +935,75 @@ public class SymbolsBuilder
         return shape;
     }
 
+    //------------------//
+    // scannedRestShape //
+    //------------------//
+    /**
+     * Report the rest shape, eighth or 32nd, whose dimensions and place a glyph has on a scan.
+     * <p>
+     * The classifier takes such a scanned rest for one, yet often grades it below 0.5, so it
+     * does not survive as a rest. None of the 32nd rests of the scanned classics did (Bach's
+     * Toccata in D minor, Tchaikovsky's Dumka), nor 61 of the 142 eighth rests of Beethoven's
+     * Rondo a capriccio.
+     *
+     * @param glyph the glyph to check
+     * @param staff the closest staff
+     * @return ONE_32ND_REST, EIGHTH_REST, or null
+     */
+    private Shape scannedRestShape (Glyph glyph,
+                                    Staff staff)
+    {
+        if (!VectorSymbols.of(sheet).isEmpty()) {
+            return null;
+        }
+
+        final Rectangle box = glyph.getBounds();
+        final double interline = staff.getSpecificInterline();
+        final double width = box.width / interline;
+        final double height = box.height / interline;
+        final Shape shape;
+
+        if ((width >= constants.min32ndRestWidth.getValue())
+                && (width <= constants.max32ndRestWidth.getValue())
+                && (height >= constants.min32ndRestHeight.getValue())
+                && (height <= constants.max32ndRestHeight.getValue())) {
+            shape = Shape.ONE_32ND_REST;
+        } else if ((width >= constants.minEighthRestWidth.getValue())
+                && (width <= constants.maxEighthRestWidth.getValue())
+                && (height >= constants.minEighthRestHeight.getValue())
+                && (height <= constants.maxEighthRestHeight.getValue())) {
+            shape = Shape.EIGHTH_REST;
+        } else {
+            return null;
+        }
+
+        final double centerY = box.y + (box.height / 2.0);
+        final double centerX = box.x + (box.width / 2.0);
+
+        if ((centerY <= staff.getFirstLine().yAt(centerX))
+                || (centerY >= staff.getLastLine().yAt(centerX))) {
+            return null;
+        }
+
+        // A sharp or a flat has the dimensions of an eighth rest, but it is followed closely by
+        // the head it alters (Chopin's Winter Wind étude, Beethoven's Rondo a capriccio)
+        if (shape == Shape.EIGHTH_REST) {
+            final double maxGap = constants.minRestHeadGap.getValue() * interline;
+
+            for (Inter head : system.getSig().inters(HeadInter.class)) {
+                final Rectangle hb = head.getBounds();
+                final double headY = hb.y + (hb.height / 2.0);
+
+                if ((hb.x >= centerX) && ((hb.x - (box.x + box.width)) < maxGap)
+                        && (headY >= box.y) && (headY <= (box.y + box.height))) {
+                    return null;
+                }
+            }
+        }
+
+        return shape;
+    }
+
     //--------------------//
     // isTrebleClefChange //
     //--------------------//
@@ -1179,6 +1277,46 @@ public class SymbolsBuilder
                 "Glyphs",
                 7,
                 "Maximum number of parts considered for a symbol");
+
+        private final Constant.Ratio scannedRestGrade = new Constant.Ratio(
+                0.7,
+                "Grade given to an eighth or 32nd rest of the expected dimensions on a scan");
+
+        private final Constant.Ratio minRestHeadGap = new Constant.Ratio(
+                0.6,
+                "Minimum gap, in interlines, between a scanned eighth rest and a head after it");
+
+        private final Constant.Ratio minEighthRestWidth = new Constant.Ratio(
+                0.9,
+                "Minimum width of an eighth rest, in interlines");
+
+        private final Constant.Ratio maxEighthRestWidth = new Constant.Ratio(
+                1.3,
+                "Maximum width of an eighth rest, in interlines");
+
+        private final Constant.Ratio minEighthRestHeight = new Constant.Ratio(
+                1.7,
+                "Minimum height of an eighth rest, in interlines");
+
+        private final Constant.Ratio maxEighthRestHeight = new Constant.Ratio(
+                2.3,
+                "Maximum height of an eighth rest, in interlines");
+
+        private final Constant.Ratio min32ndRestWidth = new Constant.Ratio(
+                1.3,
+                "Minimum width of a 32nd rest, in interlines");
+
+        private final Constant.Ratio max32ndRestWidth = new Constant.Ratio(
+                1.8,
+                "Maximum width of a 32nd rest, in interlines");
+
+        private final Constant.Ratio min32ndRestHeight = new Constant.Ratio(
+                3.6,
+                "Minimum height of a 32nd rest, in interlines");
+
+        private final Constant.Ratio max32ndRestHeight = new Constant.Ratio(
+                4.3,
+                "Maximum height of a 32nd rest, in interlines");
 
         private final Scale.Fraction minClefChangeWidth = new Scale.Fraction(
                 1.5,
