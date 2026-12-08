@@ -1571,6 +1571,15 @@ public class SigReducer
             left.decrease(1.0);
         }
 
+        // A barline taken as a stem: the bit of an accidental just after it, or of a note
+        // just before it, is read as a poor hollow head on the barline. A real head is not that
+        // poor, so the stem gives way. Otherwise it wins and the measure is lost.
+        if (isBarline(left) && isPoorHeadStem(right)) {
+            right.decrease(1.0);
+        } else if (isBarline(right) && isPoorHeadStem(left)) {
+            left.decrease(1.0);
+        }
+
         // If there is no support between left & right, insert an exclusion
         final SIGraph leftSig = left.getSig();
 
@@ -1630,6 +1639,35 @@ public class SigReducer
         }
 
         return best;
+    }
+
+    //-----------//
+    // isBarline //
+    //-----------//
+    private static boolean isBarline (Inter inter)
+    {
+        return (inter instanceof BarlineInter) || (inter instanceof StaffBarlineInter);
+    }
+
+    //----------------//
+    // isPoorHeadStem //
+    //----------------//
+    /**
+     * Report whether the inter is a stem whose heads are all poor, by their own grade.
+     *
+     * @param inter the inter to check
+     * @return true if so
+     */
+    private static boolean isPoorHeadStem (Inter inter)
+    {
+        if (!(inter instanceof StemInter stem)) {
+            return false;
+        }
+
+        final Set<HeadInter> heads = stem.getHeads();
+        final double maxGrade = constants.maxBarlineStemHeadGrade.getValue();
+
+        return !heads.isEmpty() && heads.stream().allMatch(h -> h.getGrade() < maxGrade);
     }
 
     //-------------//
@@ -2740,6 +2778,10 @@ public class SigReducer
         private final Constant.Ratio maxThinBeamRatio = new Constant.Ratio(
                 0.75,
                 "Maximum thickness ratio of a standard beam that may bear small heads");
+
+        private final Constant.Ratio maxBarlineStemHeadGrade = new Constant.Ratio(
+                0.3,
+                "Maximum own grade of all heads of a stem that gives way to a barline");
     }
 
     //------------------//
