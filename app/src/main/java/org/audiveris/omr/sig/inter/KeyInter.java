@@ -21,11 +21,20 @@
 // </editor-fold>
 package org.audiveris.omr.sig.inter;
 
+import org.audiveris.omr.classifier.Evaluation;
+import org.audiveris.omr.classifier.ShapeClassifier;
 import org.audiveris.omr.constant.Constant;
 import org.audiveris.omr.constant.ConstantSet;
+import org.audiveris.omr.glyph.Glyph;
+import org.audiveris.omr.glyph.GlyphFactory;
+import org.audiveris.omr.glyph.Grades;
 import org.audiveris.omr.glyph.Shape;
 import org.audiveris.omr.glyph.ShapeSet;
 import org.audiveris.omr.math.GeoUtil;
+import org.audiveris.omr.run.Orientation;
+import org.audiveris.omr.run.RunTable;
+import org.audiveris.omr.run.RunTableFactory;
+import org.audiveris.omr.sheet.Picture;
 import org.audiveris.omr.sheet.Scale;
 import org.audiveris.omr.sheet.Scale.Fraction;
 import org.audiveris.omr.sheet.Sheet;
@@ -59,9 +68,13 @@ import org.audiveris.omr.ui.symbol.KeySymbol;
 import org.audiveris.omr.ui.symbol.MusicFont;
 import org.audiveris.omr.ui.symbol.ShapeSymbol;
 import org.audiveris.omr.util.Entities;
+import org.audiveris.omr.util.HorizontalSide;
 
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+
+import ij.process.Blitter;
+import ij.process.ByteProcessor;
 
 import java.awt.Point;
 import java.awt.Rectangle;
@@ -1207,23 +1220,36 @@ public class KeyInter
                         false,
                         staffAlters.subList(i, staffAlters.size()));
 
-                if ((keyConfig != null) && (Math.abs(keyConfig.fifths) == 1) && followsHead(
-                        staffAlters.get(i),
-                        staff)) {
+                if (keyConfig == null) {
+                    continue;
+                }
+
+                final List<AlterInter> members = new ArrayList<>(
+                        staffAlters.subList(i, i + Math.abs(keyConfig.fifths)));
+                final List<AlterInter> sliced = (keyConfig.shape == Shape.NATURAL)
+                        ? new ArrayList<>()
+                        : addTouchingSigns(
+                                keyConfig,
+                                members,
+                                staffAlters.subList(i + members.size(), staffAlters.size()));
+
+                if ((Math.abs(keyConfig.fifths) == 1) && followsHead(staffAlters.get(i), staff)) {
                     logger.debug("Sign after a head in its bar is no key: {}", staffAlters.get(i));
-                } else if ((keyConfig != null) && (i == 0) && contradictsHeader(
-                        keyConfig,
-                        staffAlters.get(0),
-                        headerKey)) {
+                    sliced.forEach(Inter::remove);
+                } else if ((i == 0) && contradictsHeader(keyConfig, staffAlters.get(0), headerKey)) {
                     logger.debug("Signs against the header key are no key: {}", staffAlters.get(0));
-                } else if (keyConfig != null) {
-                    final List<AlterInter> members = staffAlters.subList(
-                            i,
-                            i + Math.abs(keyConfig.fifths));
-                    candidates.add(new KeyCandidate(staff, keyConfig, new ArrayList<>(members)));
-                    i += members.size() - 1;
+                    sliced.forEach(Inter::remove);
+                } else {
+                    candidates.add(new KeyCandidate(staff, keyConfig, members, sliced));
+
+                    // Skip the signs now in the key
+                    while ((i + 1 < staffAlters.size()) && members.contains(staffAlters.get(i + 1))) {
+                        i++;
+                    }
                 }
             }
+
+            lookupTouchingCancels(staff, staffAlters, candidates);
         }
 
         final Scale scale = system.getSheet().getScale();
@@ -1237,6 +1263,7 @@ public class KeyInter
                     maxHeadDx)) {
                 logger.debug("Signs of a chord on one staff of the part are no key: {}",
                         Inters.ids(candidate.members));
+                candidate.sliced.forEach(Inter::remove);
             } else {
                 buildKey(candidate.config, candidate.members);
             }
@@ -1256,7 +1283,8 @@ public class KeyInter
      */
     private record KeyCandidate (Staff staff,
                                  KeyConfig config,
-                                 List<AlterInter> members)
+                                 List<AlterInter> members,
+                                 List<AlterInter> sliced)
     {
         boolean isOnEveryStaff (List<KeyCandidate> all,
                                 double maxDx)
@@ -1502,9 +1530,311 @@ public class KeyInter
             }
         }
 
-        return new KeyConfig(
+        final KeyConfig config = new KeyConfig(
                 firstShape,
                 (firstShape == Shape.SHARP) ? nb : (firstShape == Shape.FLAT) ? -nb : cancelFifths);
+        config.pitches = pitches;
+
+        return config;
+    }
+
+    //------------------//
+    // addTouchingSigns //
+    //------------------//
+    /**
+     * Complete a key with the signs that follow it but were not read on their own.
+     * <p>
+     * On scans, the signs of a key change may touch each other: the bowl of a flat touches the
+     * stem of the next one. They then make one glyph, out of which the symbols step may not
+     * extract every sign. Each next sign is looked for where the key puts it: right after the
+     * previous sign, at the pitch of its rank. A sign of another shape read there, such as the
+     * accidental of the first note, ends the key.
+     *
+     * @param keyConfig the key configuration so far, updated if signs are added
+     * @param members   the key signs so far, to be completed
+     * @param following the signs read after them on the staff
+     * @return the signs created by slicing, already in sig
+     */
+    private static List<AlterInter> addTouchingSigns (KeyConfig keyConfig,
+                                                      List<AlterInter> members,
+                                                      List<AlterInter> following)
+    {
+        final List<AlterInter> sliced = new ArrayList<>();
+        final int[] pitches = keyConfig.pitches;
+
+        if (pitches == null) {
+            return sliced;
+        }
+
+        final double maxPitchDiff = constants.maxPitchDiff.getValue();
+
+        final int maxSize = (keyConfig.shape == Shape.NATURAL) ? Math.abs(keyConfig.fifths)
+                : pitches.length;
+
+        while (members.size() < maxSize) {
+            final int rank = members.size();
+            final AlterInter last = members.get(rank - 1);
+            final Rectangle lastBox = last.getBounds();
+
+            // A sign already read there?
+            AlterInter next = null;
+            AlterInter other = null;
+
+            for (AlterInter alter : following) {
+                final Rectangle box = alter.getBounds();
+
+                if (box.x > (lastBox.x + (3 * lastBox.width) / 2)) {
+                    break;
+                }
+
+                if (box.x <= lastBox.x) {
+                    continue;
+                }
+
+                if (alter.getShape() != keyConfig.shape) {
+                    // Another sign stands where the next key sign would be
+                    other = alter;
+                    break;
+                }
+
+                if (Math.abs(alter.getPitch() - pitches[rank]) <= maxPitchDiff) {
+                    next = alter;
+                    break;
+                }
+            }
+
+            if (other != null) {
+                logger.debug("Key completion stopped by {}", other);
+                break;
+            }
+
+            if (next == null) {
+                next = sliceSign(keyConfig.shape, last, pitches[rank - 1], pitches[rank]);
+
+                if (next == null) {
+                    break;
+                }
+
+                sliced.add(next);
+            }
+
+            members.add(next);
+        }
+
+        if (!sliced.isEmpty() && (keyConfig.shape != Shape.NATURAL)) {
+            final int nb = members.size();
+            keyConfig.fifths = (keyConfig.shape == Shape.SHARP) ? nb : -nb;
+            logger.debug("Key completed by slicing to {} signs: {}", nb, Inters.ids(sliced));
+        }
+
+        return sliced;
+    }
+
+    //-----------------------//
+    // lookupTouchingCancels //
+    //-----------------------//
+    /**
+     * Look for cancel keys whose naturals touch each other, right after a barline.
+     * <p>
+     * On scans, the naturals of a cancel may touch each other and make one glyph, which is not
+     * read as naturals at all. Not reading a cancel alone (to a key with no sign) keeps the old
+     * key to the end of the system. The cancel is looked for after each barline within the
+     * staff where no key was found, when the key in effect has at least two signs: each natural
+     * must be found at the pitch of the sign it cancels.
+     *
+     * @param staff       the staff to process
+     * @param staffAlters the signs read on the staff, sorted by abscissa
+     * @param candidates  the keys found so far, to be completed
+     */
+    private static void lookupTouchingCancels (Staff staff,
+                                               List<AlterInter> staffAlters,
+                                               List<KeyCandidate> candidates)
+    {
+        final int interline = staff.getSpecificInterline();
+        final int maxStartDx = (int) Math.rint(
+                constants.maxCancelStartDx.getValue() * interline);
+        final int width = (int) Math.rint(constants.naturalWidth.getValue() * interline);
+        final int height = (int) Math.rint(constants.naturalHeight.getValue() * interline);
+        final int headerStop = staff.getHeaderStop();
+        final int staffStop = staff.getAbscissa(HorizontalSide.RIGHT) - (2 * interline);
+
+        for (BarlineInter bar : staff.getBarlines()) {
+            final Rectangle barBox = bar.getBounds();
+            final int xRight = barBox.x + barBox.width;
+
+            if ((xRight <= headerStop) || (xRight >= staffStop)) {
+                continue;
+            }
+
+            // A key already found there?
+            if (candidates.stream().anyMatch(c -> (c.staff == staff) && (Math.abs(
+                    c.members.get(0).getBounds().x - xRight) <= maxStartDx))) {
+                continue;
+            }
+
+            final Point pt = new Point(xRight + interline, barBox.y + (barBox.height / 2));
+            final KeyInter key = getEffectiveKey(staff, pt);
+
+            if ((key == null) || (Math.abs(key.getFifths()) < 2)) {
+                continue;
+            }
+
+            // Clef taken at the barline: a poor clef may be read on the touching naturals
+            final ClefInter clef = getEffectiveClef(staff, new Point(xRight + 1, pt.y));
+
+            if ((clef == null) || !SHARP_PITCHES_MAP.containsKey(clef.getKind())) {
+                continue;
+            }
+
+            final int fifths = key.getFifths();
+            final int[] pitches = getPitches(clef.getKind(), (fifths < 0) ? Shape.FLAT : Shape.SHARP);
+            final double yc = staff.pitchToOrdinate(xRight, pitches[0]);
+            final Rectangle base = new Rectangle(
+                    xRight,
+                    (int) Math.rint(yc - (height / 2.0)),
+                    width,
+                    height);
+            final AlterInter first = sliceSign(
+                    Shape.NATURAL,
+                    staff,
+                    base,
+                    0,
+                    maxStartDx,
+                    pitches[0]);
+
+            if (first == null) {
+                continue;
+            }
+
+            final KeyConfig config = new KeyConfig(Shape.NATURAL, fifths);
+            config.pitches = pitches;
+
+            final List<AlterInter> members = new ArrayList<>(List.of(first));
+            final List<AlterInter> following = staffAlters.stream().filter(
+                    a -> a.getBounds().x > first.getBounds().x).collect(Collectors.toList());
+            final List<AlterInter> sliced = addTouchingSigns(config, members, following);
+            sliced.add(0, first);
+
+            if (members.size() < Math.abs(fifths)) {
+                logger.debug("Cancel of {} after {}: {} natural(s) only", key, bar, members.size());
+                sliced.forEach(Inter::remove);
+                continue;
+            }
+
+            logger.debug("Touching cancel of {} after {}: {}", key, bar, Inters.ids(members));
+            candidates.add(new KeyCandidate(staff, config, members, sliced));
+        }
+    }
+
+    //-----------//
+    // sliceSign //
+    //-----------//
+    /**
+     * Look for a key sign right after the provided one, at the provided pitch.
+     *
+     * @param shape     the sign shape
+     * @param last      the previous sign in key
+     * @param lastPitch the key pitch of the previous sign
+     * @param pitch     the key pitch of the sign to look for
+     * @return the sign created (and inserted in sig) or null
+     */
+    private static AlterInter sliceSign (Shape shape,
+                                         AlterInter last,
+                                         int lastPitch,
+                                         int pitch)
+    {
+        final int interline = last.getStaff().getSpecificInterline();
+        final Rectangle lastBox = last.getBounds();
+        final int dy = (int) Math.rint(((pitch - lastPitch) * interline) / 2.0);
+        final Rectangle base = new Rectangle(lastBox);
+        base.translate(0, dy);
+
+        return sliceSign(
+                shape,
+                last.getStaff(),
+                base,
+                (3 * lastBox.width) / 4,
+                (5 * lastBox.width) / 4,
+                pitch);
+    }
+
+    /**
+     * Look for a key sign in a box shifted to the right of the provided one.
+     *
+     * @param shape the sign shape
+     * @param staff the containing staff
+     * @param base  the box to shift
+     * @param dxMin the minimum shift
+     * @param dxMax the maximum shift
+     * @param pitch the key pitch of the sign to look for
+     * @return the sign created (and inserted in sig) or null
+     */
+    private static AlterInter sliceSign (Shape shape,
+                                         Staff staff,
+                                         Rectangle base,
+                                         int dxMin,
+                                         int dxMax,
+                                         int pitch)
+    {
+        final SystemInfo system = staff.getSystem();
+        final Sheet sheet = system.getSheet();
+        final int interline = staff.getSpecificInterline();
+        final ByteProcessor source = sheet.getPicture().getSource(Picture.SourceKey.NO_STAFF);
+        final double minGrade = constants.minSlicedSignGrade.getValue();
+        final double maxPitchDiff = constants.maxPitchDiff.getValue();
+
+        Glyph bestGlyph = null;
+        double bestGrade = 0;
+
+        for (int dx = dxMin; dx <= dxMax; dx++) {
+            final Rectangle rect = sheet.clamp(
+                    new Rectangle(base.x + dx, base.y, base.width, base.height));
+            final ByteProcessor buf = new ByteProcessor(rect.width, rect.height);
+            buf.copyBits(source, -rect.x, -rect.y, Blitter.COPY);
+
+            final RunTable runTable = new RunTableFactory(Orientation.VERTICAL).createTable(buf);
+            final List<Glyph> parts = GlyphFactory.buildGlyphs(runTable, rect.getLocation());
+
+            if (parts.isEmpty()) {
+                continue;
+            }
+
+            final Glyph glyph = GlyphFactory.buildGlyph(parts);
+            final Evaluation[] evals = ShapeClassifier.getInstance().evaluate(
+                    glyph,
+                    interline,
+                    2,
+                    minGrade,
+                    null);
+
+            for (Evaluation eval : evals) {
+                if ((eval.shape == shape) && (eval.grade > bestGrade)) {
+                    bestGrade = eval.grade;
+                    bestGlyph = glyph;
+                }
+            }
+        }
+
+        if (bestGlyph == null) {
+            return null;
+        }
+
+        final Glyph glyph = system.registerGlyph(bestGlyph, null);
+        final AlterInter alter = AlterInter.create(
+                glyph,
+                shape,
+                Grades.intrinsicRatio * bestGrade,
+                staff);
+
+        if (Math.abs(alter.getPitch() - pitch) > maxPitchDiff) {
+            logger.debug("Sliced {} at pitch {} vs {}", alter, alter.getPitch(), pitch);
+            return null;
+        }
+
+        system.getSig().addVertex(alter);
+        logger.debug("Sliced {}", alter);
+
+        return alter;
     }
 
     //----------//
@@ -1682,6 +2012,25 @@ public class KeyInter
                 0.4,
                 "Minimum IOU to detect overlap between Alter candidates");
 
+        private final Constant.Double maxCancelStartDx = new Constant.Double(
+                "interline",
+                1.5,
+                "Maximum abscissa distance from a barline to the cancel key after it");
+
+        private final Constant.Double naturalWidth = new Constant.Double(
+                "interline",
+                0.7,
+                "Typical width of a natural sign");
+
+        private final Constant.Double naturalHeight = new Constant.Double(
+                "interline",
+                3.0,
+                "Typical height of a natural sign");
+
+        private final Constant.Ratio minSlicedSignGrade = new Constant.Ratio(
+                0.8,
+                "Minimum classifier grade of a key sign sliced out of touching signs");
+
         private final Constant.Ratio minEffectiveClefGrade = new Constant.Ratio(
                 0.3,
                 "Minimum grade of a clef to set the pitches of key signs");
@@ -1703,6 +2052,9 @@ public class KeyInter
          * For a cancel key (made of NATURAL items), it's the fifths value of the key to cancel.
          */
         public int fifths;
+
+        /** The pitches expected for the successive signs, if known. */
+        public int[] pitches;
 
         /**
          * Create a KeyConfig object.
