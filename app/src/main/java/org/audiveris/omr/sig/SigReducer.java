@@ -1653,12 +1653,18 @@ public class SigReducer
                                         ClefInter clef)
     {
         // Lying mostly within the clef is enough: a head read on the edge of the clef line may
-        // stick out of it by a pixel (Debussy's Clair de lune on a scan, bar 24)
+        // stick out of it by a pixel (Debussy's Clair de lune on a scan, bar 24). A poor hollow
+        // head may also take in a bit of the note just before the clef, half within it is then
+        // enough (Chopin's first Ballade on a scan, bar 55: the curl of a treble clef change
+        // read with the right edge of the last eighth note as a hollow head of .35, 60% within).
         final Rectangle box = clef.getBounds();
         final Rectangle bounds = inter.getBounds();
         final Rectangle common = bounds.intersection(box);
+        final double minRatio = isPoorHollowHead(inter)
+                ? constants.minPoorHeadClefOverlap.getValue()
+                : constants.minClefPieceOverlap.getValue();
 
-        if (common.isEmpty() || ((3.0 * common.width * common.height) < (2.0 * bounds.width
+        if (common.isEmpty() || ((common.width * common.height) < (minRatio * bounds.width
                 * bounds.height))) {
             return false;
         }
@@ -1684,6 +1690,15 @@ public class SigReducer
         }
 
         return !heads.isEmpty() && heads.stream().allMatch(h -> isClefPiece(h, clef));
+    }
+
+    //------------------//
+    // isPoorHollowHead //
+    //------------------//
+    private static boolean isPoorHollowHead (Inter inter)
+    {
+        return (inter instanceof HeadInter) && (inter.getShape() == Shape.NOTEHEAD_VOID)
+                && (inter.getGrade() < constants.maxPoorHollowHeadGrade.getValue());
     }
 
     //--------------------//
@@ -2749,6 +2764,18 @@ public class SigReducer
         private final Constant.Ratio maxThinBeamRatio = new Constant.Ratio(
                 0.75,
                 "Maximum thickness ratio of a standard beam that may bear small heads");
+
+        private final Constant.Ratio minClefPieceOverlap = new Constant.Ratio(
+                0.667,
+                "Minimum part of a clef piece lying within the clef");
+
+        private final Constant.Ratio minPoorHeadClefOverlap = new Constant.Ratio(
+                0.5,
+                "Minimum part of a poor hollow head lying within the clef to be a clef piece");
+
+        private final Constant.Ratio maxPoorHollowHeadGrade = new Constant.Ratio(
+                0.4,
+                "Maximum own grade of a poor hollow head");
     }
 
     //------------------//
