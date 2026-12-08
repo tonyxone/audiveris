@@ -835,6 +835,13 @@ public class KeyInter
     //------------------//
     /**
      * Report the clef which is effective at this location.
+     * <p>
+     * Key signs are looked for before the symbols are reduced, so a poor clef read on the signs
+     * of a key change may still be there: the naturals of a cancel that touch each other may
+     * be read as a C clef of .16 (Liszt's second Ballade on a scan, bar 72), and the signs
+     * would then be checked against the pitches of that clef. Such a clef is skipped when it
+     * lies in the measure of the key: a real clef change may also still be poor at this point,
+     * but it stands before the barline that precedes the key.
      *
      * @return the effective clef found, or null
      * @param staff the related staff
@@ -845,15 +852,29 @@ public class KeyInter
     {
         Objects.requireNonNull(staff, "Staff is null");
         Objects.requireNonNull(point, "Point is null");
-        final Measure measure = staff.getPart().getMeasureAt(point, staff);
+        final double minGrade = constants.minEffectiveClefGrade.getValue();
+        final Measure keyMeasure = staff.getPart().getMeasureAt(point, staff);
+        Point pt = point;
 
-        if (measure == null) {
-            logger.debug("null measure");
+        while (true) {
+            final Measure measure = staff.getPart().getMeasureAt(pt, staff);
 
-            return null;
+            if (measure == null) {
+                logger.debug("null measure");
+
+                return null;
+            }
+
+            final ClefInter clef = measure.getClefBefore(pt, staff);
+
+            if ((clef == null) || (clef.getGrade() >= minGrade) || (clef.getBounds().x >= pt.x)
+                    || (keyMeasure.getMeasureClefBefore(pt, staff) != clef)) {
+                return clef;
+            }
+
+            logger.debug("Poor {} skipped before {}", clef, point);
+            pt = new Point(clef.getBounds().x - 1, pt.y);
         }
-
-        return measure.getClefBefore(point, staff);
     }
 
     //-------------//
@@ -1660,6 +1681,10 @@ public class KeyInter
         private final Constant.Ratio minOverlapIou = new Constant.Ratio(
                 0.4,
                 "Minimum IOU to detect overlap between Alter candidates");
+
+        private final Constant.Ratio minEffectiveClefGrade = new Constant.Ratio(
+                0.3,
+                "Minimum grade of a clef to set the pitches of key signs");
     }
 
     //-----------//
