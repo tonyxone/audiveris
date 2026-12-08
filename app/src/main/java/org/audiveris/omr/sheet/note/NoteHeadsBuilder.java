@@ -57,6 +57,7 @@ import org.audiveris.omr.sheet.Sheet;
 import org.audiveris.omr.sheet.Staff;
 import org.audiveris.omr.sheet.SystemInfo;
 import org.audiveris.omr.sheet.grid.LineInfo;
+import org.audiveris.omr.sheet.vector.VectorSymbols;
 import org.audiveris.omr.sig.GradeImpacts;
 import org.audiveris.omr.sig.SIGraph;
 import org.audiveris.omr.sig.inter.AbstractBeamInter;
@@ -928,6 +929,7 @@ public class NoteHeadsBuilder
                        boolean doRemove)
     {
         final List<Inter> removed = new ArrayList<>();
+        final List<Inter> smalls = new ArrayList<>();
 
         LeftLoop:
         for (int i = 0, iBreak = heads.size() - 1; i < iBreak; i++) {
@@ -949,6 +951,24 @@ public class NoteHeadsBuilder
 
                 if (leftBox.intersects(rightBox)) {
                     if (ipp.test(left, right)) {
+                        final HeadInter small = doRemove ? null : smallUnderStandard(left, right);
+
+                        if (small != null) {
+                            if (small.isVip()) {
+                                logger.info("VIP purged {} under standard head", small);
+                            }
+
+                            small.remove();
+                            removed.add(small);
+                            smalls.add(small);
+
+                            if (small == left) {
+                                continue LeftLoop;
+                            }
+
+                            continue;
+                        }
+
                         final HeadInter purged;
                         final double diff = Math.abs(left.getGrade() - right.getGrade());
 
@@ -988,9 +1008,53 @@ public class NoteHeadsBuilder
 
         if (doRemove) {
             heads.removeAll(removed);
+        } else {
+            heads.removeAll(smalls);
         }
 
         return removed.size();
+    }
+
+    //--------------------//
+    // smallUnderStandard //
+    //--------------------//
+    /**
+     * Among two overlapping heads, return the small one if a standard head matches the same
+     * pixels about as well.
+     * <p>
+     * A small template fits inside a standard head as well as the standard template does, and
+     * the small chord may then win on context (Toccata in D minor on a scan: whole chords read
+     * as cue notes). A real cue or grace head leaves a standard template far behind (.2 to .35
+     * against .75), so a good standard head within <code>maxSmallHeadGain</code> of the small
+     * one tells the head is standard. A poor standard match tells nothing (the strokes of a sharp
+     * in Beethoven's Pathetique on a scan, read as hollow heads).
+     * <p>
+     * On a vector page, small heads are enabled by the font itself, and a run of small notes may
+     * match a standard template about as well (Chopin's Minute Waltz bar 122): the rule applies to
+     * scans only.
+     *
+     * @param h1 a head
+     * @param h2 another head overlapping h1
+     * @return the small head to discard, or null
+     */
+    private HeadInter smallUnderStandard (HeadInter h1,
+                                          HeadInter h2)
+    {
+        final boolean small1 = h1.getShape().isSmallHead();
+
+        if ((small1 == h2.getShape().isSmallHead()) || !VectorSymbols.of(sheet).isEmpty()) {
+            return null;
+        }
+
+        final HeadInter small = small1 ? h1 : h2;
+        final HeadInter std = small1 ? h2 : h1;
+
+        if ((std.getGrade() >= constants.minStandardOverSmallGrade.getValue())
+                && (std.getGrade() >= (small.getGrade() - constants.maxSmallHeadGain.getValue()))) {
+            return small;
+        }
+
+        return null;
     }
 
     //--------------//
@@ -1258,6 +1322,14 @@ public class NoteHeadsBuilder
                 0.1,
                 "Grade margin to boost seed-based competitors");
 
+        private final Constant.Ratio maxSmallHeadGain = new Constant.Ratio(
+                0.2,
+                "Maximum grade gain of a small head over an overlapping standard head it gives way to");
+
+        private final Constant.Ratio minStandardOverSmallGrade = new Constant.Ratio(
+                0.5,
+                "Minimum grade of a standard head to make an overlapping small head give way");
+
         private final Constant.Ratio minIouHeads = new Constant.Ratio(
                 0.1,
                 "Minimum intersection over union for head overlapping");
@@ -1273,6 +1345,10 @@ public class NoteHeadsBuilder
         private final Constant.Ratio minStemLessGrade = new Constant.Ratio(
                 0.55,
                 "Minimum boosted grade for a stem-less head");
+
+        private final Constant.Ratio minSmallStemLessGrade = new Constant.Ratio(
+                0.7,
+                "Minimum boosted grade for a small whole or breve head");
 
         private final Constant.Ratio crossBoost = new Constant.Ratio(
                 0.0, // Was 0.1,
@@ -1940,9 +2016,49 @@ public class NoteHeadsBuilder
             double grade = new HeadInter.Impacts(Template.impactOf(loc.d)).getGrade();
             grade = AbstractInter.increaseGrade(grade, getStemLessBoost());
 
+            // A small whole note is rare, while its template fits letters, dynamics, flats and
+            // time digits at .55 to .65 (Chopin's Nocturne op. 9 no. 2 on a scan: the 12/8 read
+            // as a chord of whole notes)
+            if (((shape == Shape.WHOLE_NOTE_SMALL) || (shape == Shape.BREVE_SMALL))
+                    && (grade < constants.minSmallStemLessGrade.getValue())
+                    && !isDrawnHeadAt(shape, loc)) {
+                return true;
+            }
+
             // Boosted grades just above the contextual minimum are mostly fake whole heads
             // (e.g. found in a clef, a fermata or some text), hence a stricter minimum
             return grade < Math.max(Grades.minContextualGrade, constants.minStemLessGrade.getValue());
+        }
+
+        //---------------//
+        // isDrawnHeadAt //
+        //---------------//
+        /**
+         * Tell whether the PDF of a vector page draws a head where a candidate head would lie.
+         * <p>
+         * There, a small candidate is kept as on any page: the head drawn will replace it by a
+         * standard one if it is standard (Kiss the Rain bar 47: a whole note under the head of a
+         * quarter note, matched best as a small whole note).
+         *
+         * @param shape candidate shape
+         * @param loc   candidate location
+         * @return true if a head is drawn there
+         */
+        private boolean isDrawnHeadAt (Shape shape,
+                                       PixelDistance loc)
+        {
+            final VectorSymbols vectorSymbols = VectorSymbols.of(sheet);
+
+            if (vectorSymbols.isEmpty()) {
+                return false;
+            }
+
+            final Rectangle box = catalog.getTemplate(shape).getSlimBoundsAt(
+                    loc.x,
+                    loc.y,
+                    MIDDLE_LEFT);
+
+            return !vectorSymbols.intersected(VectorSymbols.Category.HEAD, box).isEmpty();
         }
 
         //--------//

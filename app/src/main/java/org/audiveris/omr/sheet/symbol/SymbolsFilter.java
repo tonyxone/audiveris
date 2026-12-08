@@ -243,7 +243,7 @@ public class SymbolsFilter
                 "Minimum contextual grade to hide a head");
 
         private final Constant.Ratio minSmallHeadGrade = new Constant.Ratio(
-                0.46,
+                0.6,
                 "Minimum grade to hide a small head");
 
         private final Constant.Ratio minVoidHeadGrade = new Constant.Ratio(
@@ -413,6 +413,8 @@ public class SymbolsFilter
             }
 
             // A stem lifts the contextual grade of a small head, so its own grade tells here
+            // (real cue and grace heads match at about .75 on a scan; the middle stroke of a
+            // quarter rest or the curl of a clef change at .3 to .6)
             if ((inter.getShape() == Shape.NOTEHEAD_BLACK_SMALL)
                     || (inter.getShape() == Shape.NOTEHEAD_VOID_SMALL)) {
                 return inter.getGrade() < constants.minSmallHeadGrade.getValue();

@@ -1638,8 +1638,8 @@ public class SigReducer
     // isClefPiece //
     //-------------//
     /**
-     * Report whether the inter lies within the clef and is a hollow or small head, a chord or stem
-     * of such heads only, or a slur: what the pieces of a clef can be misread as.
+     * Report whether the inter lies mostly within the clef and is a hollow or small head, a chord or
+     * stem of such heads only, or a slur: what the pieces of a clef can be misread as.
      * <p>
      * A slur read on the curl of a clef change may take in a bit of what follows, as the flat
      * next to the treble clef of a left hand of Mozart's Fantasia K. 475: lying mostly within
@@ -1652,18 +1652,19 @@ public class SigReducer
     private static boolean isClefPiece (Inter inter,
                                         ClefInter clef)
     {
+        // Lying mostly within the clef is enough: a head read on the edge of the clef line may
+        // stick out of it by a pixel (Debussy's Clair de lune on a scan, bar 24)
         final Rectangle box = clef.getBounds();
+        final Rectangle bounds = inter.getBounds();
+        final Rectangle common = bounds.intersection(box);
 
-        if (inter instanceof SlurInter) {
-            final Rectangle slur = inter.getBounds();
-            final Rectangle common = slur.intersection(box);
-
-            return !common.isEmpty() && ((3.0 * common.width * common.height) >= (2.0 * slur.width
-                    * slur.height));
+        if (common.isEmpty() || ((3.0 * common.width * common.height) < (2.0 * bounds.width
+                * bounds.height))) {
+            return false;
         }
 
-        if (!box.contains(inter.getBounds())) {
-            return false;
+        if (inter instanceof SlurInter) {
+            return true;
         }
 
         if (inter instanceof HeadInter) {
