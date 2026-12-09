@@ -203,6 +203,9 @@ public class SymbolsBuilder
         watch.start("addDrawnTuplets");
         addDrawnTuplets();
 
+        watch.start("dropPoorTuplets");
+        dropPoorTuplets();
+
         watch.start("addDrawnOrnaments");
         addDrawnOrnaments();
 
@@ -433,6 +436,28 @@ public class SymbolsBuilder
 
             if (tuplet != null) {
                 logger.debug("{} read from the PDF", tuplet);
+            }
+        }
+    }
+
+    //-----------------//
+    // dropPoorTuplets //
+    //-----------------//
+    /**
+     * Remove the tuplet signs read with a poor grade and not confirmed by the PDF.
+     * <p>
+     * On a scan, the end of a slur or a letter of a direction ("tenuto", "cresc.") can be read
+     * as a weak 3 or 6, which then gives its chords a wrong duration. A real tuplet number is
+     * read with a better grade, or drawn by the PDF.
+     */
+    private void dropPoorTuplets ()
+    {
+        final double minGrade = constants.minTupletGrade.getValue();
+
+        for (Inter tuplet : system.getSig().inters(TupletInter.class)) {
+            if (tuplet.getGrade() < minGrade) {
+                logger.debug("Poor {}", tuplet);
+                tuplet.remove();
             }
         }
     }
@@ -1203,6 +1228,10 @@ public class SymbolsBuilder
         private final Constant.Ratio drawnTupletGrade = new Constant.Ratio(
                 0.8,
                 "Grade given to a tuplet number that the PDF draws");
+
+        private final Constant.Ratio minTupletGrade = new Constant.Ratio(
+                0.35,
+                "Minimum grade for a tuplet sign not drawn by the PDF");
 
         private final Constant.Ratio drawnOrnamentGrade = new Constant.Ratio(
                 0.8,
