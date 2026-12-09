@@ -34,6 +34,7 @@ import org.audiveris.omr.sheet.Staff;
 import org.audiveris.omr.sheet.SystemInfo;
 import org.audiveris.omr.sheet.rhythm.Measure;
 import org.audiveris.omr.sheet.stem.BeamLinker;
+import org.audiveris.omr.sheet.vector.VectorSymbols;
 import org.audiveris.omr.sig.inter.AbstractBeamInter;
 import org.audiveris.omr.sig.inter.AbstractChordInter;
 import org.audiveris.omr.sig.inter.AbstractFlagInter;
@@ -1280,6 +1281,17 @@ public class SigReducer
                 continue;
             }
 
+            if (!smallStemHasTail(stem)) {
+                if (stem.isVip()) {
+                    logger.info("VIP deleting stem of small heads lacking tail {}", stem);
+                }
+
+                stem.remove();
+                modifs++;
+
+                continue;
+            }
+
             //
             //            if (!stemHasHeadAtEnd(stem)) {
             //                if (stem.isVip()) {
@@ -2401,6 +2413,57 @@ public class SigReducer
     //        return false;
     //    }
     //
+    //------------------//
+    // smallStemHasTail //
+    //------------------//
+    /**
+     * Check that a stem of small heads only goes on well beyond its last head.
+     * <p>
+     * The two bends of a quarter rest may be read as two small heads, and its middle stroke as
+     * their stem: such a stem ends barely past the heads, while the stem of a grace note goes
+     * on for about two interlines, up to its flag or beam (Mozart's Fantasy in D minor, the
+     * Pathetique's rondo). The heads then lose their stem, and the rest is read in their place.
+     * <p>
+     * A vector PDF draws its rests and heads, which are checked against the reading: there, the
+     * check is left out: in the vector Moonlight sonata, a stem dropped this way let the lower
+     * bend of a clef be read as a slur, and the clef was lost.
+     *
+     * @param stem the stem inter
+     * @return true if OK
+     */
+    private boolean smallStemHasTail (StemInter stem)
+    {
+        if (!VectorSymbols.of(system.getSheet()).isEmpty()) {
+            return true;
+        }
+
+        final Set<HeadInter> heads = stem.getHeads();
+
+        for (HeadInter head : heads) {
+            if (!head.getShape().isSmallHead()) {
+                return true;
+            }
+        }
+
+        final int stemDir = stem.computeDirection();
+
+        if (stemDir == 0) {
+            return true;
+        }
+
+        final Rectangle stemBox = stem.getBounds();
+        int tail = Integer.MAX_VALUE;
+
+        for (HeadInter head : heads) {
+            final Rectangle headBox = head.getBounds();
+            final int dy = (stemDir < 0) ? (headBox.y - stemBox.y)
+                    : ((stemBox.y + stemBox.height) - (headBox.y + headBox.height));
+            tail = Math.min(tail, dy);
+        }
+
+        return tail >= scale.toPixels(constants.minSmallStemTail);
+    }
+
     //----------------------//
     // stemHasSingleHeadEnd //
     //----------------------//
@@ -2716,6 +2779,10 @@ public class SigReducer
         private final Scale.Fraction maxTwinShift = new Scale.Fraction(
                 0.15,
                 "Maximum shift between the centers of two heads read at the same place");
+
+        private final Scale.Fraction minSmallStemTail = new Scale.Fraction(
+                1.0,
+                "Minimum stem length beyond the last of its small heads");
 
         private final Constant.Ratio maxWeakHeadDyFromStemEnd = new Constant.Ratio(
                 1.5,
