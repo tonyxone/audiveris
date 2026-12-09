@@ -30,6 +30,7 @@ import org.audiveris.omr.glyph.GlyphIndex;
 import org.audiveris.omr.glyph.Glyphs;
 import org.audiveris.omr.glyph.Grades;
 import org.audiveris.omr.glyph.Shape;
+import org.audiveris.omr.glyph.ShapeSet;
 import org.audiveris.omr.math.GeoOrder;
 import org.audiveris.omr.math.IntegerFunction;
 import org.audiveris.omr.run.Orientation;
@@ -100,10 +101,13 @@ public class HeaderTimeBuilder
     private final StaffHeader.Range range;
 
     /** Projection of foreground pixels, indexed by abscissa. */
-    private final IntegerFunction projection;
+    private IntegerFunction projection;
 
     /** Region of interest for time-sig. */
-    private final Rectangle roi;
+    private Rectangle roi;
+
+    /** True when the region of interest was extended past its usual width. */
+    private boolean extended;
 
     /** 3 adapters for glyph building, one for each kind: whole, num & den. */
     final Map<TimeKind, TimeAdapter> adapters = new EnumMap<>(TimeKind.class);
@@ -134,7 +138,7 @@ public class HeaderTimeBuilder
         }
 
         final Sheet sheet = staff.getSystem().getSheet();
-        roi = sheet.clamp(getRoi());
+        roi = sheet.clamp(getRoi(params.roiWidth));
 
         projection = getProjection();
     }
@@ -249,11 +253,34 @@ public class HeaderTimeBuilder
         // Projection can help refine the abscissa range
         browseProjection();
 
-        if (range.hasStart() && (range.getWidth() >= params.minTimeWidth)) {
+        if (!hasRoomForTime() && endsInInk()) {
+            // A wide time sig after a wide key may run past the region of interest.
+            // Without its right end, only a gap within it is left as space after it.
+            final Sheet sheet = system.getSheet();
+            roi = sheet.clamp(getRoi(params.roiWidth + params.roiExtension));
+            extended = true;
+            projection = getProjection();
+            browseProjection();
+        }
+
+        if (hasRoomForTime()) {
             processWhole(); //   Look for whole time sigs (common, cut or combo like 6/8)
             processHalf(NUM); // Look for top halves      (like 6/)
             processHalf(DEN); // Look for bottom halves   (like /8)
         }
+    }
+
+    //-----------//
+    // endsInInk //
+    //-----------//
+    /**
+     * Tell whether the region of interest ends in ink, which may continue past it.
+     *
+     * @return true if so
+     */
+    private boolean endsInInk ()
+    {
+        return projection.getValue((roi.x + roi.width) - 1) > params.maxSpaceCumul;
     }
 
     //----------//
@@ -329,12 +356,13 @@ public class HeaderTimeBuilder
     /**
      * Define the region of interest to browse for time signature.
      *
+     * @param width the width to browse
      * @return the Region Of Interest rectangle
      */
-    private Rectangle getRoi ()
+    private Rectangle getRoi (int width)
     {
         final int start = range.browseStart;
-        final int stop = staff.getBrowseStop(start, (start + params.roiWidth) - 1);
+        final int stop = staff.getBrowseStop(start, (start + width) - 1);
         final int top = Math.min(staff.getFirstLine().yAt(start), staff.getFirstLine().yAt(stop));
         final int bottom = Math.max(staff.getLastLine().yAt(stop), staff.getLastLine().yAt(stop));
         range.browseStop = stop;
@@ -379,6 +407,19 @@ public class HeaderTimeBuilder
         }
 
         return spaces;
+    }
+
+    //-----------------//
+    // hasRoomForTime //
+    //-----------------//
+    /**
+     * Tell whether the browsed range is wide enough for a time sig.
+     *
+     * @return true if so
+     */
+    private boolean hasRoomForTime ()
+    {
+        return range.hasStart() && (range.getWidth() >= params.minTimeWidth);
     }
 
     //------------//
@@ -883,6 +924,11 @@ public class HeaderTimeBuilder
 
             for (Evaluation eval : evals) {
                 final Shape shape = eval.shape;
+
+                if (extended && ShapeSet.SingleWholeTimes.contains(shape)) {
+                    // A common or cut sign fits in the region, only heads run past it
+                    continue;
+                }
 
                 if (wholeShapes.contains(shape)) {
                     final double grade = Grades.intrinsicRatio * eval.grade;
