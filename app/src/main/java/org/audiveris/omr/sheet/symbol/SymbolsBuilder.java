@@ -39,6 +39,7 @@ import org.audiveris.omr.run.Orientation;
 import org.audiveris.omr.run.RunTable;
 import org.audiveris.omr.run.RunTableFactory;
 import org.audiveris.omr.score.TimeRational;
+import org.audiveris.omr.sheet.Picture;
 import org.audiveris.omr.sheet.Scale;
 import org.audiveris.omr.sheet.Sheet;
 import org.audiveris.omr.sheet.Staff;
@@ -78,8 +79,10 @@ import org.slf4j.LoggerFactory;
 
 import java.awt.Rectangle;
 import java.awt.geom.Point2D;
+import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Collections;
+import java.util.Deque;
 import java.util.EnumSet;
 import java.util.HashSet;
 import java.util.LinkedHashSet;
@@ -322,6 +325,12 @@ public class SymbolsBuilder
             }
 
             evals = kept.toArray(Evaluation[]::new);
+        }
+
+        // On a scan, taking the staff lines off may open the loop of a 6 over a 4 or an 8, and
+        // the classifier then reads 3/4 or 3/8, as at the Moderato of Chopin's first Ballade
+        if (VectorSymbols.of(sheet).isEmpty()) {
+            evals = sixForThree(glyph, closestStaff, evals);
         }
 
         // Create one interpretation for each acceptable evaluation
@@ -1020,6 +1029,135 @@ public class SymbolsBuilder
 
         for (Rectangle box : fineBoxes) {
             if (box.intersects(glyphBounds)) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    //-------------//
+    // sixForThree //
+    //-------------//
+    /**
+     * Read 6/4 and 6/8 for the 3/4 and 3/8 the classifier proposes where the upper digit
+     * encloses white, staff lines and all.
+     * <p>
+     * A 3 opens to its left and encloses nothing. A 6 encloses its loop, but taking the staff
+     * lines off may cut it open, and the classifier then reads 3/4 for the 6/4 of Chopin's first
+     * Ballade and of Liszt's second.
+     *
+     * @param glyph the glyph evaluated
+     * @param staff the staff closest to the glyph
+     * @param evals the evaluations of the glyph
+     * @return the evaluations, where a 3/4 or 3/8 is read as 6/4 or 6/8 if its upper digit is a 6
+     */
+    private Evaluation[] sixForThree (Glyph glyph,
+                                      Staff staff,
+                                      Evaluation[] evals)
+    {
+        final Evaluation[] result = evals.clone();
+        Boolean looped = null;
+
+        for (int i = 0; i < evals.length; i++) {
+            final Shape shape = evals[i].shape;
+            final Shape six = (shape == Shape.TIME_THREE_FOUR) ? Shape.TIME_SIX_FOUR
+                    : ((shape == Shape.TIME_THREE_EIGHT) ? Shape.TIME_SIX_EIGHT : null);
+
+            if (six == null) {
+                continue;
+            }
+
+            if (looped == null) {
+                looped = isUpperLooped(glyph, staff);
+            }
+
+            if (looped) {
+                logger.debug("{} read as {} rather than {}", glyph, six, shape);
+                result[i] = new Evaluation(six, evals[i].grade);
+            }
+        }
+
+        return result;
+    }
+
+    //---------------//
+    // isUpperLooped //
+    //---------------//
+    /**
+     * Tell whether the upper half of a glyph, above the middle line of its staff, encloses
+     * white on the binary image, where staff lines are still there.
+     *
+     * @param glyph the glyph of a time signature
+     * @param staff its staff
+     * @return true if some white of the upper half does not reach the border of its box
+     */
+    private boolean isUpperLooped (Glyph glyph,
+                                   Staff staff)
+    {
+        final List<LineInfo> lines = staff.getLines();
+
+        if (lines.size() != 5) {
+            return false;
+        }
+
+        final ByteProcessor buf = sheet.getPicture().getSource(Picture.SourceKey.BINARY);
+
+        if (buf == null) {
+            return false;
+        }
+
+        final Rectangle box = glyph.getBounds();
+        final int mid = (int) Math.round(lines.get(2).yAt(box.getCenterX()));
+        final int x0 = Math.max(0, box.x - 1);
+        final int x1 = Math.min(buf.getWidth(), box.x + box.width + 1);
+        final int y0 = Math.max(0, box.y - 1);
+        final int y1 = Math.min(buf.getHeight(), mid);
+        final int w = x1 - x0;
+        final int h = y1 - y0;
+
+        if ((w < 3) || (h < 3)) {
+            return false;
+        }
+
+        // Flood each white region from its first pixel, and see whether it reaches the border
+        final boolean[] seen = new boolean[w * h];
+        final Deque<Integer> queue = new ArrayDeque<>();
+
+        for (int start = 0; start < (w * h); start++) {
+            if (seen[start] || (buf.get(x0 + (start % w), y0 + (start / w)) == 0)) {
+                continue;
+            }
+
+            boolean border = false;
+            seen[start] = true;
+            queue.add(start);
+
+            while (!queue.isEmpty()) {
+                final int p = queue.poll();
+                final int x = p % w;
+                final int y = p / w;
+
+                if ((x == 0) || (y == 0) || (x == (w - 1)) || (y == (h - 1))) {
+                    border = true;
+                }
+
+                for (int[] d : new int[][]{{1, 0}, {-1, 0}, {0, 1}, {0, -1}}) {
+                    final int nx = x + d[0];
+                    final int ny = y + d[1];
+
+                    if ((nx >= 0) && (ny >= 0) && (nx < w) && (ny < h)) {
+                        final int n = (ny * w) + nx;
+
+                        if (!seen[n] && (buf.get(x0 + nx, y0 + ny) != 0)) {
+                            seen[n] = true;
+                            queue.add(n);
+                        }
+                    }
+                }
+            }
+
+            if (!border) {
                 return true;
             }
         }
