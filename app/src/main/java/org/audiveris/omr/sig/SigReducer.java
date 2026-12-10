@@ -34,6 +34,7 @@ import org.audiveris.omr.sheet.Staff;
 import org.audiveris.omr.sheet.SystemInfo;
 import org.audiveris.omr.sheet.rhythm.Measure;
 import org.audiveris.omr.sheet.stem.BeamLinker;
+import org.audiveris.omr.sheet.vector.VectorChecker;
 import org.audiveris.omr.sig.inter.AbstractBeamInter;
 import org.audiveris.omr.sig.inter.AbstractChordInter;
 import org.audiveris.omr.sig.inter.AbstractFlagInter;
@@ -1422,6 +1423,10 @@ public class SigReducer
     /**
      * Make the poor hollow heads read on the bowl of an accidental give way to it, when a staff
      * line cut the accidental so short that their cores do not overlap.
+     * <p>
+     * Make the augmentation dots read within an accidental give way to it as well: on a scan, the
+     * end of a stroke cut off by a staff line or a ledger is read as a dot (Liszt's second
+     * Ballade, bar 272: the tail of a natural made the head before it a dotted sixteenth).
      *
      * @param inters the inters to check, sorted by abscissa
      */
@@ -1433,9 +1438,13 @@ public class SigReducer
             }
 
             for (Inter other : inters) {
-                if ((other instanceof HeadInter) && !other.isRemoved() && (other.getGrade() > 0)
-                        && isAlterPiece(other, alter) && !(alter.overlaps(other) && other
-                                .overlaps(alter))) {
+                if (other.isRemoved() || (other.getGrade() <= 0)) {
+                    continue;
+                }
+
+                if (((other instanceof HeadInter) && isAlterPiece(other, alter) && !(alter
+                        .overlaps(other) && other.overlaps(alter)))
+                        || ((other instanceof AugmentationDotInter) && isAlterDot(other, alter))) {
                     logger.debug("{} takes {} as a piece of it", alter, other);
                     other.decrease(1.0);
                 }
@@ -1668,6 +1677,47 @@ public class SigReducer
         }
 
         return best;
+    }
+
+    //------------//
+    // isAlterDot //
+    //------------//
+    /**
+     * Report whether the augmentation dot is the end of a stroke of the natural or sharp
+     * around it, rather than a real dot.
+     * <p>
+     * Such a dot lies within the accidental, is taller than wide and less than half as wide as
+     * the accidental, and the PDF, if any, draws no dot there.
+     * Round dots are left alone, since a flat or double sharp candidate is often made of real
+     * dots (Beethoven's Sonata Op. 111, where a column of double-dotted notes reads as such).
+     *
+     * @param dot   the dot to check
+     * @param alter the accidental around the dot
+     * @return true if so
+     */
+    private static boolean isAlterDot (Inter dot,
+                                       AlterInter alter)
+    {
+        if (alter.getGrade() < constants.minAlterPieceGrade.getValue()) {
+            return false;
+        }
+
+        final Shape shape = alter.getShape();
+
+        if ((shape != Shape.NATURAL) && (shape != Shape.SHARP)) {
+            return false;
+        }
+
+        final Rectangle box = alter.getBounds();
+        final Rectangle dotBox = dot.getBounds();
+
+        if ((dotBox.width >= dotBox.height) || ((2 * dotBox.width) >= box.width)) {
+            return false;
+        }
+
+        box.grow(1, 1);
+
+        return box.contains(dotBox) && !VectorChecker.isDrawn(dot);
     }
 
     //--------------//
