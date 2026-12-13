@@ -753,7 +753,7 @@ public class AugmentationDotInter
      * @param h2 its mirror
      * @return the head to dot, or null if the beam group does not tell
      */
-    private static HeadInter dottedByBeamGroup (HeadInter h1,
+    public static HeadInter dottedByBeamGroup (HeadInter h1,
                                                 HeadInter h2)
     {
         final int bf1 = h1.getChord().getBeamsOrFlagsNumber();
