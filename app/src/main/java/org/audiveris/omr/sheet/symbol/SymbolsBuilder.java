@@ -239,6 +239,21 @@ public class SymbolsBuilder
      */
     private void evaluateGlyph (Glyph glyph)
     {
+        evaluateGlyph(glyph, false);
+    }
+
+    //---------------//
+    // evaluateGlyph //
+    //---------------//
+    /**
+     * Evaluate a provided glyph and create all acceptable inter instances.
+     *
+     * @param glyph    the glyph to evaluate
+     * @param dotsOnly true to read the glyph only as a dot, when the classifier sees a dot first
+     */
+    private void evaluateGlyph (Glyph glyph,
+                                boolean dotsOnly)
+    {
         if (glyph.getId() == 0) {
             glyph = sheet.getGlyphIndex().registerOriginal(glyph);
         }
@@ -283,6 +298,42 @@ public class SymbolsBuilder
                     evals = trimmedEvals;
                 }
             }
+        }
+
+        if (dotsOnly) {
+            if ((evals.length == 0) || (evals[0].shape != Shape.DOT_set)) {
+                return;
+            }
+
+            // A dot is round: a dash of an ottava line is not
+            final Rectangle box = glyph.getBounds();
+            final double ratio = (double) Math.min(box.width, box.height)
+                    / Math.max(box.width, box.height);
+
+            if (ratio < constants.minLightDotRatio.getValue()) {
+                return;
+            }
+
+            // A piece of a head, cut off by a staff line, lies right above or below the head
+            final int interline = sheet.getInterline();
+
+            for (Inter head : system.getSig().inters(HeadInter.class)) {
+                final Rectangle headBox = head.getBounds();
+
+                if ((box.x < (headBox.x + headBox.width)) && (headBox.x < (box.x + box.width))) {
+                    final int dy = Math.max(headBox.y - (box.y + box.height), box.y
+                            - (headBox.y + headBox.height));
+
+                    if (dy < interline) {
+                        return;
+                    }
+                }
+            }
+
+            // Only as an augmentation dot: a light part read as staccato would compete with it
+            factory.createAugmentationDotCandidate(evals[0], glyph, closestStaff);
+
+            return;
         }
 
         // A flag the PDF draws there is proposed, from its own pixels, when the classifier proposes
@@ -1106,37 +1157,66 @@ public class SymbolsBuilder
         final List<Set<Glyph>> sets = inspector.connectedSets();
         logger.debug("symbols sets: {}", sets.size());
 
-        final int interline = sheet.getInterline();
-        final int maxPartCount = constants.maxPartCount.getValue();
-
         for (Set<Glyph> set : sets) {
-            final int setSize = set.size();
-            logger.debug("set size: {}", setSize);
+            processSet(set, systemGraph);
+        }
+    }
 
-            if (setSize > 1) {
-                final Set<Glyph> subSet; // Use an upper limit for set size
+    //------------//
+    // processSet //
+    //------------//
+    /**
+     * Process one set of connected glyphs.
+     * <p>
+     * A set too large is decomposed on its heaviest parts only, and each lighter part left is
+     * read apart, as a dot only: the dots of a chord can be linked to a word written right above
+     * them, whose letters would leave them out (Beethoven's sonata op.111 bar 8, under "sempre
+     * pp"). Read as anything else, even as a staccato, these light parts give false symbols, and
+     * right above or below a head they are pieces of it.
+     *
+     * @param set         the set of connected glyphs
+     * @param systemGraph the graph of candidate glyphs, with their mutual distances
+     */
+    private void processSet (Set<Glyph> set,
+                             SimpleGraph<Glyph, GlyphLink> systemGraph)
+    {
+        final int setSize = set.size();
+        logger.debug("set size: {}", setSize);
 
-                if (setSize <= maxPartCount) {
-                    subSet = set;
-                } else {
-                    List<Glyph> list = new ArrayList<>(set);
-                    Collections.sort(list, Glyphs.byReverseWeight);
-                    list = list.subList(0, Math.min(list.size(), maxPartCount));
-                    subSet = new LinkedHashSet<>(list);
-                    logger.debug("Symbol parts shrunk from {} to {}", setSize, maxPartCount);
-                }
+        if (setSize == 1) {
+            // The set is just an isolated glyph, to be evaluated directly
+            final Glyph glyph = set.iterator().next();
 
-                // Use just the subgraph for this (sub)set
-                final SimpleGraph<Glyph, GlyphLink> subGraph;
-                subGraph = GlyphCluster.getSubGraph(subSet, systemGraph, true);
-                new GlyphCluster(new SymbolAdapter(subGraph), GlyphGroup.SYMBOL).decompose();
-            } else {
-                // The set is just an isolated glyph, to be evaluated directly
-                final Glyph glyph = set.iterator().next();
+            if (classifier.isBigEnough(glyph, sheet.getInterline())) {
+                evaluateGlyph(glyph);
+            }
 
-                if (classifier.isBigEnough(glyph, interline)) {
-                    evaluateGlyph(glyph);
-                }
+            return;
+        }
+
+        final int maxPartCount = constants.maxPartCount.getValue();
+        final Set<Glyph> subSet; // Use an upper limit for set size
+        final Set<Glyph> rest = new LinkedHashSet<>();
+
+        if (setSize <= maxPartCount) {
+            subSet = set;
+        } else {
+            final List<Glyph> list = new ArrayList<>(set);
+            Collections.sort(list, Glyphs.byReverseWeight);
+            subSet = new LinkedHashSet<>(list.subList(0, maxPartCount));
+            rest.addAll(list.subList(maxPartCount, list.size()));
+            logger.debug("Symbol parts shrunk from {} to {}", setSize, maxPartCount);
+        }
+
+        // Use just the subgraph for this (sub)set
+        final SimpleGraph<Glyph, GlyphLink> subGraph;
+        subGraph = GlyphCluster.getSubGraph(subSet, systemGraph, true);
+        new GlyphCluster(new SymbolAdapter(subGraph), GlyphGroup.SYMBOL).decompose();
+
+        // The lighter parts left are read one by one, as dots only
+        for (Glyph glyph : rest) {
+            if (classifier.isBigEnough(glyph, sheet.getInterline())) {
+                evaluateGlyph(glyph, true);
             }
         }
     }
@@ -1252,6 +1332,10 @@ public class SymbolsBuilder
         private final Constant.Ratio maxLineDotGrade = new Constant.Ratio(
                 0.5,
                 "Maximum grade of a dot for a new try without the staff line it touches");
+
+        private final Constant.Ratio minLightDotRatio = new Constant.Ratio(
+                0.6,
+                "Minimum ratio of smaller to larger side for a light part of a big set read as dot");
 
         private final Scale.AreaFraction minWeight = new Scale.AreaFraction(
                 0.03,

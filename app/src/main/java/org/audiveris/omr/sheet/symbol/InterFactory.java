@@ -195,6 +195,23 @@ public class InterFactory
 
     //~ Methods ------------------------------------------------------------------------------------
 
+    //--------------------------------//
+    // createAugmentationDotCandidate //
+    //--------------------------------//
+    /**
+     * Record a dot-shaped glyph as a candidate for an augmentation dot only.
+     *
+     * @param eval         evaluation result
+     * @param glyph        underlying glyph
+     * @param closestStaff staff closest to the dot
+     */
+    public void createAugmentationDotCandidate (Evaluation eval,
+                                                Glyph glyph,
+                                                Staff closestStaff)
+    {
+        dotFactory.addAugmentationCandidate(eval, glyph, closestStaff);
+    }
+
     //--------//
     // create //
     //--------//
