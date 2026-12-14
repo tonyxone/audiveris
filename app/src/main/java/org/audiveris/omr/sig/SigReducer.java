@@ -34,6 +34,7 @@ import org.audiveris.omr.sheet.Staff;
 import org.audiveris.omr.sheet.SystemInfo;
 import org.audiveris.omr.sheet.rhythm.Measure;
 import org.audiveris.omr.sheet.stem.BeamLinker;
+import org.audiveris.omr.sheet.vector.VectorSymbols;
 import org.audiveris.omr.sig.inter.AbstractBeamInter;
 import org.audiveris.omr.sig.inter.AbstractChordInter;
 import org.audiveris.omr.sig.inter.AbstractFlagInter;
@@ -2278,6 +2279,54 @@ public class SigReducer
         reduce(new AdapterForFoundations());
     }
 
+    //---------------------//
+    // purgeWeakSmallHeads //
+    //---------------------//
+    /**
+     * On a scan, remove the small black heads still graded below
+     * <code>minScanSmallHeadGrade</code> once all is reduced, with the stems they alone hold.
+     * <p>
+     * Such a head is a piece of something else: the bends of an arpeggio sign (Liszt's second
+     * Ballade, Tchaikovsky's Dumka), a clef change, a flat or a rest (Chopin's Winter Wind
+     * etude), and it ends as a false grace note. Real ones grade well above. Removed any sooner,
+     * these heads let other false symbols survive that they used to beat: the strokes of a sharp
+     * read as hollow heads, the loops of a clef change read as hollow heads and a tuplet.
+     * <p>
+     * On a vector page, small heads are enabled by the font itself, and real ones may grade low.
+     */
+    private void purgeWeakSmallHeads ()
+    {
+        if (!VectorSymbols.of(system.getSheet()).isEmpty()) {
+            return;
+        }
+
+        final double minGrade = constants.minScanSmallHeadGrade.getValue();
+
+        for (Inter inter : sig.inters(HeadInter.class)) {
+            if ((inter.getShape() != Shape.NOTEHEAD_BLACK_SMALL) || (inter.getGrade() >= minGrade)) {
+                continue;
+            }
+
+            final List<Inter> stems = new ArrayList<>();
+
+            for (Relation rel : sig.getRelations(inter, HeadStemRelation.class)) {
+                stems.add(sig.getOppositeInter(inter, rel));
+            }
+
+            if (inter.isVip()) {
+                logger.info("VIP weak small head {} purged", inter);
+            }
+
+            inter.remove();
+
+            for (Inter stem : stems) {
+                if (!stem.isRemoved() && sig.getRelations(stem, HeadStemRelation.class).isEmpty()) {
+                    stem.remove();
+                }
+            }
+        }
+    }
+
     //-------------------------//
     // reduceHeadAugmentations //
     //-------------------------//
@@ -2368,6 +2417,7 @@ public class SigReducer
     public void reduceLinks ()
     {
         reduce(new AdapterForLinks());
+        purgeWeakSmallHeads();
     }
 
     //
@@ -2713,6 +2763,10 @@ public class SigReducer
     private static class Constants
             extends ConstantSet
     {
+        private final Constant.Ratio minScanSmallHeadGrade = new Constant.Ratio(
+                0.5,
+                "Minimum grade of a small black head kept on a scan after reduction");
+
         private final Scale.Fraction maxTwinShift = new Scale.Fraction(
                 0.15,
                 "Maximum shift between the centers of two heads read at the same place");
