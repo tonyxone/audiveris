@@ -1630,18 +1630,39 @@ public class StackRhythm
         return pairs;
     }
 
+    //----------------//
+    // isBracketedTwo //
+    //----------------//
+    /**
+     * Tell whether a word is a digit 2 read along with the bracket of a tuplet sign: the
+     * bracket sides come out as bars or as letters l and 1, its lines as underscores.
+     *
+     * @param value the word value
+     * @return true if so
+     */
+    private static boolean isBracketedTwo (String value)
+    {
+        return (value != null) && (value.contains("_2") || value.contains("2_"))
+                && value.replaceAll("[|_lI1\\[\\]-]", "").equals("2");
+    }
+
     //-------------//
     // dupletSigns //
     //-------------//
     /**
      * The bounds of the words "2" of the system, the duplet signs it may hold.
+     * <p>
+     * On a scan, the text reader may take the bracket of the sign along with its digit, and read
+     * "|_2_|" or "l_2_|" (Debussy's Clair de lune, bar 17): such a word is a duplet sign too.
      */
     private List<Rectangle> dupletSigns ()
     {
         final List<Rectangle> boxes = new ArrayList<>();
 
         for (Inter inter : stack.getSystem().getSig().inters(WordInter.class)) {
-            if ("2".equals(((WordInter) inter).getValue())) {
+            final String value = ((WordInter) inter).getValue();
+
+            if ("2".equals(value) || isBracketedTwo(value)) {
                 boxes.add(inter.getBounds());
             }
         }
