@@ -1005,6 +1005,27 @@ public class SymbolsBuilder
         return (top.length > 0) && (top[0].shape == Shape.G_CLEF);
     }
 
+    //----------//
+    // topShape //
+    //----------//
+    /**
+     * Report the best acceptable shape for a glyph.
+     *
+     * @param glyph the glyph to classify
+     * @return the best shape, or null if none is acceptable
+     */
+    private Shape topShape (Glyph glyph)
+    {
+        final Evaluation[] top = classifier.evaluate(
+                glyph,
+                system,
+                1,
+                Grades.symbolMinGrade,
+                EnumSet.of(Classifier.Condition.CHECKED));
+
+        return (top.length > 0) ? top[0].shape : null;
+    }
+
     //------------------//
     // getSymbolsGlyphs //
     //------------------//
@@ -1216,7 +1237,9 @@ public class SymbolsBuilder
 
         // A lighter part stuck to a heavy one may belong to it, as the dots of a bass clef do to
         // its body (Chopin's etude op.10 no.5, bar 83 on a scan): each heavy part is read once
-        // more, together with the lighter parts stuck to it
+        // more, together with the lighter parts stuck to it. Only clefs and flags are kept from
+        // this, as a stray dot also makes a tuplet sign or a fermata of many a fragment (Debussy's
+        // arabesque no.1, bar 51), and only when the heavy part alone reads otherwise
         for (Glyph heavy : subSet) {
             final List<Glyph> parts = new ArrayList<>();
 
@@ -1233,8 +1256,14 @@ public class SymbolsBuilder
                 parts.add(heavy);
 
                 final Glyph compound = GlyphFactory.buildGlyph(parts);
-                compound.addGroup(GlyphGroup.SYMBOL);
-                evaluateGlyph(compound);
+                final Shape shape = topShape(compound);
+
+                if ((shape != null)
+                        && (ShapeSet.Clefs.contains(shape) || ShapeSet.Flags.contains(shape))
+                        && (shape != topShape(heavy))) {
+                    compound.addGroup(GlyphGroup.SYMBOL);
+                    evaluateGlyph(compound);
+                }
             }
         }
 
