@@ -331,6 +331,12 @@ public class BeamStructure
      * spots exhibit rounded corners.
      * Hence, the check of border "straightness" is performed on the border length minus some
      * abscissa margin on left and rights ends.
+     * <p>
+     * A small symbol stuck to the border, such as the staccato dot right under a short beam on a
+     * scan, makes a local bump that is not border jitter: when the points far from the line are
+     * few, all outside the beam and within the width of a dot, they are left out and the line is
+     * fitted again on the others, unless the spot is no wider than a hook. The ragged outline of
+     * void heads gives no such bump (Beethoven's fifth symphony, bar 197 on a scan).
      *
      * @param beamLine the structure beamLine to measure
      * @param side     upper or lower side of the beamLine
@@ -345,6 +351,7 @@ public class BeamStructure
         final int x1 = (int) Math.rint(median.getX1() + dx);
         final int x2 = (int) Math.rint(median.getX2() - dx);
         final BasicLine sectionLine = new BasicLine();
+        final List<Point> points = new ArrayList<>();
         int width = 0;
 
         for (Section section : getGlyphSections()) {
@@ -360,6 +367,7 @@ public class BeamStructure
                     if ((x >= x1) && (x <= x2)) {
                         int end = (side == VerticalSide.TOP) ? run.getStart() : run.getStop();
                         sectionLine.includePoint(x, end);
+                        points.add(new Point(x, end));
                     }
 
                     x++;
@@ -367,17 +375,72 @@ public class BeamStructure
             }
         }
 
+        // A spot no wider than a hook, such as a void head, is not given this leeway
+        final BasicLine line = (glyph.getWidth() > params.maxHookWidth) ? withoutBump(
+                sectionLine,
+                points,
+                side) : sectionLine;
+
         if (glyph.isVip()) {
             logger.info(
                     "{} {} pts:{} width:{} gWidth:{}",
                     side,
-                    sectionLine.getMeanDistance(),
+                    line.getMeanDistance(),
                     sectionLine.getNumberOfPoints(),
                     width,
                     glyph.getWidth());
         }
 
-        return sectionLine.getMeanDistance() / glyph.getWidth();
+        return line.getMeanDistance() / glyph.getWidth();
+    }
+
+    //-------------//
+    // withoutBump //
+    //-------------//
+    /**
+     * Report the border line fitted without the few points that lie far from it.
+     *
+     * @param line   the line fitted on all border points
+     * @param points all border points
+     * @param side   upper or lower side of the beam
+     * @return the line without a bump, or the provided line if there is no bump or too large a one
+     */
+    private BasicLine withoutBump (BasicLine line,
+                                   List<Point> points,
+                                   VerticalSide side)
+    {
+        if (points.size() < 2) {
+            return line;
+        }
+
+        final double maxDy = params.typicalHeight * constants.maxBumpDy.getValue();
+        final BasicLine kept = new BasicLine();
+        int bumpLeft = Integer.MAX_VALUE;
+        int bumpRight = Integer.MIN_VALUE;
+
+        for (Point point : points) {
+            final double dy = point.y - line.yAtX(point.x);
+
+            if (Math.abs(dy) <= maxDy) {
+                kept.includePoint(point);
+            } else if ((side == VerticalSide.TOP) == (dy > 0)) {
+                return line; // A dent into the beam is no stuck symbol
+            } else {
+                bumpLeft = Math.min(bumpLeft, point.x);
+                bumpRight = Math.max(bumpRight, point.x);
+            }
+        }
+
+        final int bumpCount = points.size() - kept.getNumberOfPoints();
+
+        if ((bumpCount == 0) || (kept.getNumberOfPoints() < 2)
+                || (bumpCount > (points.size() * constants.maxBumpShare.getValue()))
+                || ((bumpRight - bumpLeft + 1) > (params.typicalHeight * constants.maxBumpWidth
+                        .getValue()))) {
+            return line;
+        }
+
+        return kept;
     }
 
     //--------------//
@@ -943,6 +1006,19 @@ public class BeamStructure
         private final Constant.Ratio maxStuckDeficit = new Constant.Ratio(
                 0.25,
                 "Maximum height deficit of 2 stuck beams, as ratio of typical beam height");
+
+        private final Constant.Ratio maxBumpDy = new Constant.Ratio(
+                0.3,
+                "Maximum distance of a border point to the border line, as ratio of typical beam"
+                        + " height, beyond which it belongs to a bump");
+
+        private final Constant.Ratio maxBumpShare = new Constant.Ratio(
+                0.25,
+                "Maximum share of border points in a bump left out of the border jitter");
+
+        private final Constant.Ratio maxBumpWidth = new Constant.Ratio(
+                1.5,
+                "Maximum width of a bump, as ratio of typical beam height");
     }
 
     //---------------//
