@@ -51,6 +51,7 @@ import org.audiveris.omr.sheet.ui.PixelBoard;
 import org.audiveris.omr.sheet.ui.ScrollImageView;
 import org.audiveris.omr.sig.SIGraph;
 import org.audiveris.omr.sig.inter.AbstractBeamInter;
+import org.audiveris.omr.sig.inter.BeamGroupInter;
 import org.audiveris.omr.sig.inter.HeadChordInter;
 import org.audiveris.omr.sig.inter.HeadInter;
 import org.audiveris.omr.sig.inter.Inter;
@@ -59,8 +60,13 @@ import org.audiveris.omr.sig.inter.SentenceInter;
 import org.audiveris.omr.sig.inter.SlurInter;
 import org.audiveris.omr.sig.inter.StemInter;
 import org.audiveris.omr.sig.inter.WordInter;
+import org.audiveris.omr.sig.relation.BeamPortion;
+import org.audiveris.omr.sig.relation.BeamStemRelation;
+import org.audiveris.omr.sig.relation.Relation;
 import org.audiveris.omr.ui.BoardsPane;
 import org.audiveris.omr.util.ByteUtil;
+import org.audiveris.omr.util.HorizontalSide;
+import static org.audiveris.omr.util.HorizontalSide.LEFT;
 
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -250,6 +256,14 @@ public class SymbolsFilter
                 0.7,
                 "Minimum contextual grade to hide a stem");
 
+        private final Scale.Fraction minBeamOverhang = new Scale.Fraction(
+                0.5,
+                "Minimum beam overhang past its end stem, to be left unerased");
+
+        private final Scale.Fraction beamEndMargin = new Scale.Fraction(
+                0.1,
+                "Margin erased past the end stem of an overhanging beam");
+
         private final Scale.Fraction maxClefCurlWidth = new Scale.Fraction(
                 2.0,
                 "Maximum width of a slur that can be the lower curl of a treble clef change");
@@ -306,6 +320,136 @@ public class SymbolsFilter
                         Sheet sheet)
         {
             super(buffer, g, sheet);
+        }
+
+        //---------------//
+        // erasableArea //
+        //---------------//
+        /**
+         * Report the beam area to erase, which stops at the end stem on a side where the
+         * beam has no stem of its own while a sibling beam ends at that stem.
+         * <p>
+         * Such a beam end runs over a symbol stuck to it (a clef, an accidental, an ornament).
+         * Erased, it would leave a truncated symbol, never recognized.
+         *
+         * @param beam the beam to erase
+         * @return the area to erase
+         */
+        private Area erasableArea (AbstractBeamInter beam)
+        {
+            final Area area = beam.getArea();
+            final SIGraph sig = beam.getSig();
+            final BeamGroupInter group = beam.getGroup();
+
+            if ((area == null) || (sig == null) || (group == null)) {
+                return area;
+            }
+
+            final Rectangle box = area.getBounds();
+            int xMin = box.x;
+            int xMax = box.x + box.width;
+
+            for (HorizontalSide side : HorizontalSide.values()) {
+                final Integer limit = sideLimit(beam, group, side, sig);
+
+                if (limit != null) {
+                    if (side == LEFT) {
+                        xMin = Math.max(xMin, limit);
+                    } else {
+                        xMax = Math.min(xMax, limit);
+                    }
+                }
+            }
+
+            if ((xMin == box.x) && (xMax == box.x + box.width)) {
+                return area;
+            }
+
+            if (xMax <= xMin) {
+                return area;
+            }
+
+            final Area clipped = new Area(new Rectangle(xMin, box.y, xMax - xMin, box.height));
+            clipped.intersect(area);
+            logger.debug("{} erased only from x:{} to x:{}", beam, xMin, xMax);
+
+            return clipped;
+        }
+
+        //-----------//
+        // sideLimit //
+        //-----------//
+        /**
+         * Report the abscissa past which a beam side is not erased.
+         *
+         * @param beam  the beam
+         * @param group its beam group
+         * @param side  the beam side
+         * @param sig   the containing sig
+         * @return the limit abscissa, or null if the whole side is to be erased
+         */
+        private Integer sideLimit (AbstractBeamInter beam,
+                                   BeamGroupInter group,
+                                   HorizontalSide side,
+                                   SIGraph sig)
+        {
+            final BeamPortion portion = (side == LEFT) ? BeamPortion.LEFT : BeamPortion.RIGHT;
+            StemInter outer = null; // Our outermost stem on that side
+
+            for (Relation rel : sig.getRelations(beam, BeamStemRelation.class)) {
+                if (((BeamStemRelation) rel).getBeamPortion() == portion) {
+                    return null; // Beam has its own end stem
+                }
+
+                final StemInter stem = (StemInter) sig.getOppositeInter(beam, rel);
+
+                if ((outer == null) || ((side == LEFT) ? (stem.getBounds().x < outer
+                        .getBounds().x) : (stem.getBounds().x > outer.getBounds().x))) {
+                    outer = stem;
+                }
+            }
+
+            if (outer == null) {
+                return null;
+            }
+
+            // A sibling beam ending at this same stem?
+            boolean sibling = false;
+
+            for (Inter member : group.getMembers()) {
+                if (member != beam) {
+                    final Relation rel = sig.getRelation(member, outer, BeamStemRelation.class);
+
+                    if ((rel != null) && (((BeamStemRelation) rel).getBeamPortion() == portion)) {
+                        sibling = true;
+                        break;
+                    }
+                }
+            }
+
+            if (!sibling) {
+                return null;
+            }
+
+            final Scale scale = sheet.getScale();
+            final Rectangle stemBox = outer.getBounds();
+            final int margin = scale.toPixels(constants.beamEndMargin);
+            final int limit = (side == LEFT) ? stemBox.x - margin
+                    : stemBox.x + stemBox.width + margin;
+            final Rectangle beamBox = beam.getBounds();
+            final int overhang = (side == LEFT) ? limit - beamBox.x
+                    : beamBox.x + beamBox.width - limit;
+
+            return (overhang >= scale.toPixelsDouble(constants.minBeamOverhang)) ? limit : null;
+        }
+
+        //-------//
+        // visit //
+        //-------//
+        @Override
+        public void visit (AbstractBeamInter beam)
+        {
+            processArea(erasableArea(beam));
         }
 
         //---------//
