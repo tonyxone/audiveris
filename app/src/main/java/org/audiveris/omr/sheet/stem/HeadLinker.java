@@ -1537,6 +1537,19 @@ public class HeadLinker
                         (int) Math.rint(Math.abs(yLimit - refPt.getY())));
             }
 
+            //---------------//
+            // getTargetBeam //
+            //---------------//
+            /**
+             * Report the beam targeted by this corner, if any.
+             *
+             * @return the target beam or null
+             */
+            public AbstractBeamInter getTargetBeam ()
+            {
+                return targetBeam;
+            }
+
             //------------------//
             // hasConcreteStart //
             //------------------//
