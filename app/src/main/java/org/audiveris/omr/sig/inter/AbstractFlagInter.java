@@ -21,6 +21,7 @@
 // </editor-fold>
 package org.audiveris.omr.sig.inter;
 
+import org.audiveris.omr.constant.ConstantSet;
 import org.audiveris.omr.glyph.Glyph;
 import org.audiveris.omr.glyph.Shape;
 import static org.audiveris.omr.glyph.ShapeSet.FlagsUp;
@@ -59,6 +60,8 @@ public abstract class AbstractFlagInter
         extends AbstractInter
 {
     //~ Static fields/initializers -----------------------------------------------------------------
+
+    private static final Constants constants = new Constants();
 
     private static final Logger logger = LoggerFactory.getLogger(AbstractFlagInter.class);
 
@@ -364,6 +367,13 @@ public abstract class AbstractFlagInter
                                                       SystemInfo system,
                                                       List<Inter> systemStems)
     {
+        // A sliver, such as a bit of a thick stem, is no flag
+        final Scale scale = system.getSheet().getScale();
+
+        if (glyph.getWidth() < scale.toPixelsDouble(constants.minWidth)) {
+            return null;
+        }
+
         final AbstractFlagInter flag = shape.isSmallFlag() ? new SmallFlagInter(glyph, shape, grade)
                 : new FlagInter(glyph, shape, grade);
         final Link link = flag.lookupLink(systemStems, system.getProfile());
@@ -470,5 +480,16 @@ public abstract class AbstractFlagInter
             getInter().setBounds(originalBounds);
             super.undo();
         }
+    }
+
+    //-----------//
+    // Constants //
+    //-----------//
+    private static class Constants
+            extends ConstantSet
+    {
+        private final Scale.Fraction minWidth = new Scale.Fraction(
+                0.3,
+                "Minimum width of a flag glyph");
     }
 }
