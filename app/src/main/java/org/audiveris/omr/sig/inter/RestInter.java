@@ -371,6 +371,10 @@ public class RestInter
 
             final Rectangle heads = ((HeadChordInter) inter).getHeadsBounds();
 
+            if (heads == null) {
+                continue; // A chord left with no head
+            }
+
             if ((heads.x > (box.x + box.width + dx)) || ((heads.x + heads.width) < (box.x
                     - dx))) {
                 continue;
