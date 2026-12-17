@@ -1064,6 +1064,9 @@ public class BeamLinker
             /** Head to cut the stem at, when a head of another beam group lies beyond. */
             private CLinker cutLinker;
 
+            /** Stem clipped at our beam, its part beyond the beam group being left out. */
+            private boolean backClipped;
+
             /** Items sequence. */
             private StemBuilder sb;
 
@@ -1205,6 +1208,110 @@ public class BeamLinker
                 return system.getClosestStaff(target.getCenter2D()) == head.getStaff();
             }
 
+            //----------//
+            // clipBack //
+            //----------//
+            /**
+             * Clip the stem at the back of our beam, when it runs far beyond the back of the
+             * beam group.
+             * <p>
+             * Such a stem goes on as the stem of another voice drawn in the same line, linked to
+             * a beam group stacked on our back side (both groups looking like a single one).
+             * The beams on our back side are then left to that other stem.
+             *
+             * @param stem        the stem built from beam
+             * @param stemProfile profile level for stem building
+             * @return the stem, perhaps clipped, or null
+             */
+            private StemInter clipBack (StemInter stem,
+                                        int stemProfile)
+            {
+                backClipped = false;
+
+                final Glyph glyph = stem.getGlyph();
+
+                if (glyph == null) {
+                    return stem;
+                }
+
+                final List<AbstractBeamInter> siblings = getSiblingBeamsAt(refPt);
+
+                if (siblings.isEmpty()) {
+                    return stem;
+                }
+
+                final AbstractBeamInter backBeam = (yDir > 0) ? siblings.get(0)
+                        : siblings.get(siblings.size() - 1);
+
+                if (backBeam == beam) {
+                    return stem; // No other beam on our back side
+                }
+
+                final VerticalSide back = vSide.opposite();
+                final double x = glyph.getCenter2D().getX();
+                final double yGroupBack = LineUtil.yAtX(backBeam.getBorder(back), x);
+                final int gTop = glyph.getTop();
+                final int gBottom = gTop + glyph.getHeight() - 1;
+                final double ext = (yDir > 0) ? yGroupBack - gTop : gBottom - yGroupBack;
+
+                if (ext <= scale.toPixelsDouble(constants.maxBackExtension)) {
+                    return stem;
+                }
+
+                final double yOwnBack = LineUtil.yAtX(beam.getBorder(back), x);
+                final int yTop = (yDir > 0) ? Math.max(gTop, (int) Math.floor(yOwnBack)) : gTop;
+                final int yBottom = (yDir > 0) ? gBottom
+                        : Math.min(gBottom, (int) Math.ceil(yOwnBack));
+
+                if (yBottom <= yTop) {
+                    return null;
+                }
+
+                final Glyph clipped = clipGlyph(glyph, yTop, yBottom);
+
+                if (clipped == null) {
+                    return null;
+                }
+
+                logger.debug("{} stem clipped at beam back", this);
+                backClipped = true;
+
+                return sb.createStem(Collections.singleton(clipped), stemProfile);
+            }
+
+            //-----------//
+            // clipGlyph //
+            //-----------//
+            /**
+             * Keep only the rows of a stem glyph between provided ordinates.
+             *
+             * @param glyph   the stem glyph
+             * @param yTop    first row to keep
+             * @param yBottom last row to keep
+             * @return the clipped glyph, or null if empty
+             */
+            private Glyph clipGlyph (Glyph glyph,
+                                     int yTop,
+                                     int yBottom)
+            {
+                final int gTop = glyph.getTop();
+                final Rectangle roi = new Rectangle(
+                        0,
+                        yTop - gTop,
+                        glyph.getWidth(),
+                        yBottom - yTop + 1);
+                final Point offset = new Point();
+                final RunTable table = new RunTableFactory(VERTICAL).createTable(
+                        glyph.getRunTable().getBuffer(),
+                        roi).trim(offset);
+
+                if (table.getSize() == 0) {
+                    return null;
+                }
+
+                return new Glyph(glyph.getLeft() + offset.x, gTop + roi.y + offset.y, table);
+            }
+
             //---------//
             // cutStem //
             //---------//
@@ -1239,24 +1346,11 @@ public class BeamLinker
                     return null;
                 }
 
-                final Rectangle roi = new Rectangle(
-                        0,
-                        yTop - gTop,
-                        glyph.getWidth(),
-                        yBottom - yTop + 1);
-                final Point offset = new Point();
-                final RunTable table = new RunTableFactory(VERTICAL).createTable(
-                        glyph.getRunTable().getBuffer(),
-                        roi).trim(offset);
+                final Glyph cut = clipGlyph(glyph, yTop, yBottom);
 
-                if (table.getSize() == 0) {
+                if (cut == null) {
                     return null;
                 }
-
-                final Glyph cut = new Glyph(
-                        glyph.getLeft() + offset.x,
-                        gTop + roi.y + offset.y,
-                        table);
 
                 // Heads beyond the stopping head are left to their own stem
                 boolean beyond = false;
@@ -1821,6 +1915,13 @@ public class BeamLinker
                     }
                 }
 
+                // Stem running far beyond the back of the beam group?
+                stem = clipBack(stem, stemProfile);
+
+                if (stem == null) {
+                    return false;
+                }
+
                 // Check to reuse stem (rare case of a stem with 2 beam groups)
                 for (Entry<StemLinker, Relation> entry : relations.entrySet()) {
                     final CLinker cl = (CLinker) entry.getKey();
@@ -1923,6 +2024,11 @@ public class BeamLinker
                         final BeamStemRelation r = new BeamStemRelation();
                         final Point2D crossPt = LineUtil.intersection(stemMedian, b.getMedian());
 
+                        // Beam on our back side, left to the other stem in line?
+                        if (backClipped && (((crossPt.getY() - beamPt.getY()) * yDir) < 0)) {
+                            continue;
+                        }
+
                         // Check whether sibling b is significantly shorter than base beam
                         final double bLength = b.getMedian().getX2() - b.getMedian().getX1();
                         final double ratio = bLength / beamLength;
@@ -2012,5 +2118,9 @@ public class BeamLinker
         private final Constant.Ratio maxShorterRatio = new Constant.Ratio(
                 0.8,
                 "Max ratio of base beam length to detect a shorter beam");
+
+        private final Scale.Fraction maxBackExtension = new Scale.Fraction(
+                1.0,
+                "Maximum stem extension beyond the back of its beam group");
     }
 }
