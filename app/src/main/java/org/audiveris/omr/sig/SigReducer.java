@@ -27,6 +27,7 @@ import org.audiveris.omr.glyph.Shape;
 import org.audiveris.omr.glyph.ShapeSet;
 import org.audiveris.omr.math.GeoOrder;
 import org.audiveris.omr.math.GeoUtil;
+import org.audiveris.omr.math.LineUtil;
 import org.audiveris.omr.math.Rational;
 import org.audiveris.omr.sheet.Part;
 import org.audiveris.omr.sheet.Scale;
@@ -1537,6 +1538,11 @@ public class SigReducer
             return;
         }
 
+        // A beam crossed by the stem of another voice (two voices, each with its own beams)
+        if (isCrossedByOtherStem(left, right) || isCrossedByOtherStem(right, left)) {
+            return;
+        }
+
         // Two stems found for the one stem of a beam, each from its own reading of the head:
         // the stem of the weaker head gives way. Decided on the stems' own grades, the stem of
         // a false head may win, and once that head goes, the real head, stem and beam go too.
@@ -1577,6 +1583,59 @@ public class SigReducer
         if (leftSig.noSupport(left, right)) {
             leftSig.insertExclusion(left, right, OVERLAP);
         }
+    }
+
+    //----------------------//
+    // isCrossedByOtherStem //
+    //----------------------//
+    /**
+     * Tell whether a beam, linked to stems on both ends, is crossed through by the stem
+     * of another voice, which has its own head and its own beam.
+     * <p>
+     * In a two-voice texture, the stem of an upper voice note, going up to its own beam,
+     * may cross the short beam of the lower voice between its two stems.
+     *
+     * @param one   a beam perhaps
+     * @param other a stem perhaps
+     * @return true if so
+     */
+    private boolean isCrossedByOtherStem (Inter one,
+                                          Inter other)
+    {
+        if (!(one instanceof AbstractBeamInter beam) || !(other instanceof StemInter stem)) {
+            return false;
+        }
+
+        final StemInter leftStem = beam.getStemOn(BeamPortion.LEFT);
+        final StemInter rightStem = beam.getStemOn(BeamPortion.RIGHT);
+
+        if ((leftStem == null) || (rightStem == null) || (leftStem == stem)
+                || (rightStem == stem)) {
+            return false;
+        }
+
+        final Set<AbstractBeamInter> stemBeams = stem.getBeams();
+
+        if (stemBeams.isEmpty() || stemBeams.contains(beam) || stem.getHeads().isEmpty()) {
+            return false;
+        }
+
+        // The stem must lie between the beam stems and pass through the whole beam height
+        final Line2D stemLine = stem.getMedian();
+        final double x = (stemLine.getX1() + stemLine.getX2()) / 2;
+        final Line2D median = beam.getMedian();
+
+        if ((x <= median.getX1()) || (x >= median.getX2())) {
+            return false;
+        }
+
+        final double yBeam = LineUtil.yAtX(median, x);
+        final double margin = (beam.getHeight() / 2) + scale.toPixelsDouble(
+                constants.minCrossingStemExtension);
+        final double top = Math.min(stemLine.getY1(), stemLine.getY2());
+        final double bottom = Math.max(stemLine.getY1(), stemLine.getY2());
+
+        return (top < (yBeam - margin)) && (bottom > (yBeam + margin));
     }
 
     //------------------//
@@ -2720,6 +2779,10 @@ public class SigReducer
         private final Constant.Ratio maxWeakHeadDyFromStemEnd = new Constant.Ratio(
                 1.5,
                 "Maximum distance (in interlines) from stem end for a weak head to be cut");
+
+        private final Scale.Fraction minCrossingStemExtension = new Scale.Fraction(
+                0.2,
+                "Minimum stem extension beyond each border of a beam it crosses");
 
         private final Scale.Fraction maxTupletSlurWidth = new Scale.Fraction(
                 3,
