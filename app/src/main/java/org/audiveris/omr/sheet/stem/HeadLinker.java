@@ -1550,6 +1550,23 @@ public class HeadLinker
                 return targetBeam;
             }
 
+            //-------------//
+            // hasLoneStem //
+            //-------------//
+            /**
+             * Report whether this corner has a stem of its own, at least minLength long
+             * and reaching no other head nor beam.
+             *
+             * @param profile   desired profile level for gaps
+             * @param minLength minimum stem length
+             * @return true if so
+             */
+            public boolean hasLoneStem (int profile,
+                                        int minLength)
+            {
+                return (sb != null) && sb.headHasLoneStem(profile, minLength);
+            }
+
             //------------------//
             // hasConcreteStart //
             //------------------//

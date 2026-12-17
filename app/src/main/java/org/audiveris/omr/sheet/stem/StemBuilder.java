@@ -750,6 +750,39 @@ public class StemBuilder
         return lg0 >= params.minLinkerLength;
     }
 
+    //-----------------//
+    // headHasLoneStem //
+    //-----------------//
+    /**
+     * Report whether the head stem in this corner is at least minLength long,
+     * with no other linker (head or beam) met before a too large gap.
+     *
+     * @param profile   desired profile level
+     * @param minLength minimum stem length
+     * @return true if so
+     */
+    public boolean headHasLoneStem (int profile,
+                                    int minLength)
+    {
+        if (getLength(profile) < minLength) {
+            return false;
+        }
+
+        final int maxGap = retriever.getGapMap().get(profile);
+
+        for (StemItem ev : items) {
+            if ((ev instanceof GapItem) && (ev.contrib > maxGap)) {
+                break;
+            }
+
+            if ((ev instanceof LinkerItem) && (((LinkerItem) ev).linker != startLinker)) {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
     //---------------//
     // headHasLength //
     //---------------//

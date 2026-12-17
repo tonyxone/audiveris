@@ -1186,7 +1186,8 @@ public class BeamLinker
              * @return true if so
              */
             private boolean headsForOtherGroup (HeadInter head,
-                                                HorizontalSide hSide)
+                                                HorizontalSide hSide,
+                                                int linkProfile)
             {
                 final CLinker far = head.getLinker().getCornerLinker(hSide, vSide);
 
@@ -1195,6 +1196,13 @@ public class BeamLinker
                 }
 
                 final AbstractBeamInter target = far.getTargetBeam();
+
+                // Or an unbeamed stem of its own (a flagged note), long and free of other heads
+                if ((target == null) && far.hasLoneStem(
+                        linkProfile,
+                        scale.toPixels(constants.minLoneStemLength))) {
+                    return true;
+                }
 
                 if ((target == null) || (target.getGroup() == null)
                         || (target.getGroup() == beam.getGroup())) {
@@ -1372,7 +1380,7 @@ public class BeamLinker
                         // another beam group (the lower head of a second whose upper head
                         // stems up, both stems in one line) is not ours: end at our head
                         if ((stoppingHeadItem != null) && (hsRel.getHeadSide() != stoppingHeadSide)
-                                && headsForOtherGroup(clHead, hsRel.getHeadSide())) {
+                                && headsForOtherGroup(clHead, hsRel.getHeadSide(), linkProfile)) {
                             logger.debug(
                                     "{} stopped before head#{} of other beam group",
                                     this,
@@ -2008,6 +2016,10 @@ public class BeamLinker
         private final Scale.Fraction minVoidHeadShift = new Scale.Fraction(
                 0.4,
                 "Minimum shift of a fake void head towards the beam, from its filled head");
+
+        private final Scale.Fraction minLoneStemLength = new Scale.Fraction(
+                2.0,
+                "Minimum length of a head own stem, free of other heads, beyond a beam stem end");
 
         private final Constant.Ratio maxShorterRatio = new Constant.Ratio(
                 0.8,
