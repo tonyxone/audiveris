@@ -285,6 +285,31 @@ public class SymbolsBuilder
             }
         }
 
+        // A flag whose tail end touches a dot is read too poorly to be kept: it is read again
+        // without the dot, and the dot on its own (Bach's first prelude of the WTC on a scan, bar
+        // 28: the flag of a dotted eighth runs into its dot)
+        if (isPoorFlag(evals)) {
+            final Glyph[] parts = splitTailDot(glyph, evals[0].shape, closestStaff);
+
+            if (parts != null) {
+                final Evaluation[] flagEvals = classifier.evaluate(
+                        parts[0],
+                        system,
+                        constants.maxEvaluationCount.getValue(),
+                        Grades.symbolMinGrade,
+                        EnumSet.of(Classifier.Condition.CHECKED));
+
+                if ((flagEvals.length > 0) && (flagEvals[0].shape == evals[0].shape)
+                        && (flagEvals[0].grade >= constants.minFlagGrade.getValue())) {
+                    logger.debug("{} read as {} with a dot stuck at its end", glyph, flagEvals[0]);
+                    evaluateGlyph(parts[0]);
+                    evaluateGlyph(parts[1]);
+
+                    return;
+                }
+            }
+        }
+
         // A flag the PDF draws there is proposed, from its own pixels, when the classifier proposes
         // no flag for the glyph and none is there yet: it may score a plain flag too low to keep it
         final Map.Entry<Shape, Glyph> drawnFlag = isFlagged(glyph, evals) ? null
@@ -838,6 +863,151 @@ public class SymbolsBuilder
         }
     }
 
+    //------------//
+    // isPoorFlag //
+    //------------//
+    /**
+     * Whether, on a scan, the classifier best reads a glyph as a flag, but too poorly to keep it.
+     *
+     * @param evals the classifier evaluations of the glyph
+     * @return true if so
+     */
+    private boolean isPoorFlag (Evaluation[] evals)
+    {
+        if ((evals.length == 0) || !VectorSymbols.of(sheet).isEmpty()) {
+            return false;
+        }
+
+        final Shape shape = evals[0].shape;
+
+        return (ShapeSet.FlagsUp.contains(shape) || ShapeSet.FlagsDown.contains(shape))
+                && (evals[0].grade < constants.minFlagGrade.getValue());
+    }
+
+    //--------------//
+    // splitTailDot //
+    //--------------//
+    /**
+     * Split a flag glyph into the flag and a dot stuck at the end of its tail.
+     * <p>
+     * The tail of a flag thins out as it ends. A dot stuck there makes it end in a round blob,
+     * at least twice as wide as the stroke that leads to it, of the size of a dot.
+     *
+     * @param glyph the flag glyph
+     * @param shape the flag shape, which tells where its tail ends
+     * @param staff the closest staff
+     * @return the flag and dot glyphs, or null if no dot is stuck there
+     */
+    private Glyph[] splitTailDot (Glyph glyph,
+                                  Shape shape,
+                                  Staff staff)
+    {
+        final Rectangle box = glyph.getBounds();
+        final double interline = staff.getSpecificInterline();
+        final ByteProcessor buf = glyph.getBuffer();
+        final int[] widths = new int[box.height];
+
+        for (int y = 0; y < box.height; y++) {
+            for (int x = 0; x < box.width; x++) {
+                if (buf.get(x, y) == 0) {
+                    widths[y]++;
+                }
+            }
+        }
+
+        // A flag up hangs down from its stem: its tail ends at the bottom
+        final boolean tailAtBottom = ShapeSet.FlagsUp.contains(shape);
+        final int end = tailAtBottom ? (box.height - 1) : 0;
+        final int dir = tailAtBottom ? -1 : 1; // From tail end towards the flag
+        final int span = (int) Math.ceil(constants.maxStuckDotHeight.getValue() * interline);
+
+        if (box.height < (2 * span)) {
+            return null;
+        }
+
+        // Widest row near the tail end
+        int widest = end;
+
+        for (int i = 0, y = end; i < span; i++, y += dir) {
+            if (widths[y] > widths[widest]) {
+                widest = y;
+            }
+        }
+
+        final int dotWidth = widths[widest];
+
+        if ((dotWidth < (constants.minStuckDotSize.getValue() * interline))
+                || (dotWidth > (constants.maxStuckDotSize.getValue() * interline))) {
+            return null;
+        }
+
+        // The neck: first row, towards the flag, at most half as wide as the dot
+        int neck = widest;
+
+        while ((neck >= 0) && (neck < box.height) && ((2 * widths[neck]) > dotWidth)) {
+            neck += dir;
+        }
+
+        final int dotHeight = Math.abs(neck - end);
+
+        if ((neck < 0) || (neck >= box.height)
+                || (dotHeight < (constants.minStuckDotSize.getValue() * interline))
+                || (dotHeight > (constants.maxStuckDotHeight.getValue() * interline))) {
+            return null;
+        }
+
+        // The flag keeps the neck row, the dot the rows past it
+        final int flagTop = tailAtBottom ? 0 : (neck);
+        final int flagBot = tailAtBottom ? neck : (box.height - 1);
+        final int dotTop = tailAtBottom ? (neck + 1) : 0;
+        final int dotBot = tailAtBottom ? (box.height - 1) : (neck - 1);
+        final Glyph flag = subGlyph(glyph, flagTop, flagBot);
+        final Glyph dot = subGlyph(glyph, dotTop, dotBot);
+
+        return ((flag != null) && (dot != null)) ? new Glyph[]{flag, dot} : null;
+    }
+
+    //----------//
+    // subGlyph //
+    //----------//
+    /**
+     * Build the glyph made of the provided rows of a glyph.
+     *
+     * @param glyph the glyph
+     * @param top   the first row, relative to glyph top
+     * @param bot   the last row, relative to glyph top
+     * @return the glyph of these rows, trimmed to their ink, or null if empty
+     */
+    private static Glyph subGlyph (Glyph glyph,
+                                   int top,
+                                   int bot)
+    {
+        final Rectangle box = glyph.getBounds();
+        final ByteProcessor buf = glyph.getBuffer();
+        int left = box.width;
+        int right = -1;
+
+        for (int y = top; y <= bot; y++) {
+            for (int x = 0; x < box.width; x++) {
+                if (buf.get(x, y) == 0) {
+                    left = Math.min(left, x);
+                    right = Math.max(right, x);
+                }
+            }
+        }
+
+        if (right < left) {
+            return null;
+        }
+
+        buf.setRoi(left, top, right - left + 1, bot - top + 1);
+
+        final ByteProcessor part = (ByteProcessor) buf.crop();
+        final RunTable table = new RunTableFactory(Orientation.VERTICAL).createTable(part);
+
+        return new Glyph(box.x + left, box.y + top, table);
+    }
+
     //-----------//
     // isFlagged //
     //-----------//
@@ -1248,6 +1418,18 @@ public class SymbolsBuilder
         private final Scale.Fraction maxGap = new Scale.Fraction(
                 0.8,
                 "Maximum distance between two compound parts");
+
+        private final Scale.Fraction minStuckDotSize = new Scale.Fraction(
+                0.3,
+                "Minimum width and height of a dot stuck at the end of a flag tail");
+
+        private final Scale.Fraction maxStuckDotSize = new Scale.Fraction(
+                0.7,
+                "Maximum width of a dot stuck at the end of a flag tail");
+
+        private final Scale.Fraction maxStuckDotHeight = new Scale.Fraction(
+                0.7,
+                "Maximum height of a dot stuck at the end of a flag tail");
 
         private final Constant.Ratio maxLineDotGrade = new Constant.Ratio(
                 0.5,
