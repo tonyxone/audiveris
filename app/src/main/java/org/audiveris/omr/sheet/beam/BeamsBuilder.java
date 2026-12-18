@@ -1439,6 +1439,11 @@ public class BeamsBuilder
     //--------------//
     /**
      * Try to extend the provided beam on the desired side to a stem seed within reach.
+     * <p>
+     * The seeds are looked for from a stem width inside the beam end, so that a stem already at
+     * the end is the nearest one and stops the extension. Otherwise another vertical stroke
+     * just beyond, as the tail of a flag curling onto the beam on a scan (Beethoven's sonata
+     * op.31 no.2, bar 123), takes the beam past its stem, which then no longer links to it.
      *
      * @param beam  the beam to extend
      * @param side  the horizontal side
@@ -1453,7 +1458,7 @@ public class BeamsBuilder
         final int dx = (maxDx == null) ? params.maxExtensionToStem
                 : Math.min(params.maxExtensionToStem, maxDx);
         final int dy = params.maxStemBeamGapY;
-        final Area luArea = sideAreaOf("|", beam, side, dy, dx, 0);
+        final Area luArea = sideAreaOf("|", beam, side, dy, dx, params.maxStemThickness);
         List<Glyph> seeds = new ArrayList<>(Glyphs.intersectedGlyphs(sortedSystemSeeds, luArea));
         Collections.sort(seeds, Glyphs.byAbscissa);
 
@@ -2605,6 +2610,8 @@ public class BeamsBuilder
 
         final int maxExtensionToSpot;
 
+        final int maxStemThickness;
+
         final int beltMarginDx;
 
         final int beltMarginDy;
@@ -2655,6 +2662,7 @@ public class BeamsBuilder
             maxStemBeamGapY = scale.toPixels(constants.maxStemBeamGapY);
             maxExtensionToStem = scale.toPixels(constants.maxExtensionToStem);
             maxExtensionToSpot = scale.toPixels(constants.maxExtensionToSpot);
+            maxStemThickness = scale.getMaxStem();
             beltMarginDx = scale.toPixels(constants.beltMarginDx);
             beltMarginDy = scale.toPixels(constants.beltMarginDy);
             maxBeamSlope = constants.maxBeamSlope.getValue();
