@@ -76,6 +76,7 @@ import org.jgrapht.graph.SimpleGraph;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
+import java.awt.Point;
 import java.awt.Rectangle;
 import java.awt.geom.Point2D;
 import java.util.ArrayList;
@@ -283,6 +284,12 @@ public class SymbolsBuilder
                     evals = trimmedEvals;
                 }
             }
+        }
+
+        // A double sharp the classifier scores too low, often cut in two by a staff line on a
+        // scan, is read from its shape
+        if (isDoubleSharpShaped(glyph)) {
+            evals = withDoubleSharp(evals);
         }
 
         // A flag the PDF draws there is proposed, from its own pixels, when the classifier proposes
@@ -906,6 +913,126 @@ public class SymbolsBuilder
         return shape;
     }
 
+    //---------------------//
+    // isDoubleSharpShaped //
+    //---------------------//
+    /**
+     * Report whether the provided glyph has the shape of a double sharp: about one interline
+     * square, symmetric both ways, with full corners and center joined by thinner edges.
+     * <p>
+     * The classifier scores some engravings of the double sharp poorly, and below any use once
+     * a staff line cuts it in two (scans of Beethoven's Moonlight Sonata, Chopin's
+     * Fantaisie-Impromptu). Nothing else around notes has this shape: a head is round, so its
+     * corners are empty, and a block fills its edges as much as its corners.
+     *
+     * @param glyph the glyph to check
+     * @return true if so
+     */
+    private boolean isDoubleSharpShaped (Glyph glyph)
+    {
+        final Rectangle box = glyph.getBounds();
+        final double interline = sheet.getInterline();
+        final double minSide = constants.minDoubleSharpSide.getValue() * interline;
+        final double maxSide = constants.maxDoubleSharpSide.getValue() * interline;
+
+        if ((box.width < minSide) || (box.width > maxSide) || (box.height < minSide)
+                || (box.height > maxSide)) {
+            return false;
+        }
+
+        final RunTable table = glyph.getRunTable();
+        final int w = box.width;
+        final int h = box.height;
+        final boolean[][] on = new boolean[h][w];
+
+        for (int y = 0; y < h; y++) {
+            for (int x = 0; x < w; x++) {
+                on[y][x] = table.contains(new Point(x, y));
+            }
+        }
+
+        // Mirror symmetries
+        int sameX = 0;
+        int sameY = 0;
+
+        for (int y = 0; y < h; y++) {
+            for (int x = 0; x < w; x++) {
+                if (on[y][x] == on[y][w - 1 - x]) {
+                    sameX++;
+                }
+
+                if (on[y][x] == on[h - 1 - y][x]) {
+                    sameY++;
+                }
+            }
+        }
+
+        final double area = w * h;
+        final double minSymmetry = constants.minDoubleSharpSymmetry.getValue();
+
+        if ((sameX / area < minSymmetry) || (sameY / area < minSymmetry)) {
+            return false;
+        }
+
+        // Fill of each cell of a 3x3 grid
+        final double[][] fill = new double[3][3];
+
+        for (int i = 0; i < 3; i++) {
+            for (int j = 0; j < 3; j++) {
+                int count = 0;
+                int total = 0;
+
+                for (int y = (i * h) / 3; y < ((i + 1) * h) / 3; y++) {
+                    for (int x = (j * w) / 3; x < ((j + 1) * w) / 3; x++) {
+                        total++;
+
+                        if (on[y][x]) {
+                            count++;
+                        }
+                    }
+                }
+
+                fill[i][j] = (total > 0) ? (double) count / total : 0;
+            }
+        }
+
+        final double corners = (fill[0][0] + fill[0][2] + fill[2][0] + fill[2][2]) / 4;
+        final double edges = (fill[0][1] + fill[1][0] + fill[1][2] + fill[2][1]) / 4;
+
+        return (glyph.getWeight() / area >= constants.minDoubleSharpFill.getValue())
+                && (corners >= constants.minDoubleSharpCornerFill.getValue())
+                && (fill[1][1] >= constants.minDoubleSharpCornerFill.getValue())
+                && (edges <= constants.maxDoubleSharpEdgeFill.getValue());
+    }
+
+    //-----------------//
+    // withDoubleSharp //
+    //-----------------//
+    /**
+     * Put a double sharp evaluation first, at the grade given to a double sharp read from its
+     * shape at least.
+     *
+     * @param evals the classifier evaluations
+     * @return the evaluations, with a double sharp first
+     */
+    private Evaluation[] withDoubleSharp (Evaluation[] evals)
+    {
+        double grade = constants.doubleSharpShapeGrade.getValue();
+        final List<Evaluation> kept = new ArrayList<>();
+
+        for (Evaluation eval : evals) {
+            if (eval.shape == Shape.DOUBLE_SHARP) {
+                grade = Math.max(grade, eval.grade);
+            } else {
+                kept.add(eval);
+            }
+        }
+
+        kept.add(0, new Evaluation(Shape.DOUBLE_SHARP, grade));
+
+        return kept.toArray(Evaluation[]::new);
+    }
+
     //--------------------//
     // isTrebleClefChange //
     //--------------------//
@@ -1235,6 +1362,34 @@ public class SymbolsBuilder
         private final Constant.Ratio drawnTimeGrade = new Constant.Ratio(
                 0.9,
                 "Grade given to a time signature that the PDF draws");
+
+        private final Scale.Fraction minDoubleSharpSide = new Scale.Fraction(
+                0.8,
+                "Minimum width and height of a double sharp");
+
+        private final Scale.Fraction maxDoubleSharpSide = new Scale.Fraction(
+                1.4,
+                "Maximum width and height of a double sharp");
+
+        private final Constant.Ratio minDoubleSharpSymmetry = new Constant.Ratio(
+                0.75,
+                "Minimum ratio of pixels matching their mirror in a double sharp");
+
+        private final Constant.Ratio minDoubleSharpFill = new Constant.Ratio(
+                0.6,
+                "Minimum ratio of black pixels in the box of a double sharp");
+
+        private final Constant.Ratio minDoubleSharpCornerFill = new Constant.Ratio(
+                0.8,
+                "Minimum black ratio in the corners and the center of a double sharp");
+
+        private final Constant.Ratio maxDoubleSharpEdgeFill = new Constant.Ratio(
+                0.85,
+                "Maximum black ratio between the corners of a double sharp");
+
+        private final Constant.Ratio doubleSharpShapeGrade = new Constant.Ratio(
+                0.75,
+                "Grade given to a double sharp recognized from its shape");
 
         private final Constant.Ratio clefChangeGrade = new Constant.Ratio(
                 0.8,
