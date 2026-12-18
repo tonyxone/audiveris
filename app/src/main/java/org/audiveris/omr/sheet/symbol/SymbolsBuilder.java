@@ -83,6 +83,7 @@ import java.awt.Point;
 import java.awt.Rectangle;
 import java.awt.geom.Point2D;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Collections;
 import java.util.EnumSet;
 import java.util.HashSet;
@@ -891,10 +892,21 @@ public class SymbolsBuilder
             return evals;
         }
 
-        final int strokes = flagStrokes(glyph);
+        final int[] counts = strokeCounts(glyph);
+        final int strokes = flagStrokes(counts);
 
         if ((strokes < 2) || (strokes > 3)
                 || (height < (strokes * constants.minCountedFlagStrokeHeight.getValue()))) {
+            return evals;
+        }
+
+        // Each stroke of a flag grows from the stem: a symbol touching a flag on its far side,
+        // such as a fingering below a single flag, adds strokes away from the stem only
+        final int atStem = strokesAtStem(counts);
+
+        if (atStem < strokes) {
+            logger.debug("{} has {} strokes but {} at its stem", glyph, strokes, atStem);
+
             return evals;
         }
 
@@ -941,18 +953,65 @@ public class SymbolsBuilder
      * Report how many strokes a vertical line crosses, through the middle half of a glyph,
      * as the most frequent count over its columns.
      *
-     * @param glyph the glyph to measure
+     * @param counts the count of strokes in each column of the glyph
      * @return the most frequent count of strokes
      */
-    private int flagStrokes (Glyph glyph)
+    private static int flagStrokes (int[] counts)
+    {
+        final int[] histo = new int[16];
+
+        for (int x = counts.length / 4; x < ((3 * counts.length) / 4); x++) {
+            histo[Math.min(counts[x], 15)]++;
+        }
+
+        int best = 0;
+
+        for (int i = 1; i < histo.length; i++) {
+            if (histo[i] > histo[best]) {
+                best = i;
+            }
+        }
+
+        return best;
+    }
+
+    //---------------//
+    // strokesAtStem //
+    //---------------//
+    /**
+     * Report how many strokes a vertical line crosses next to the stem, as the upper median
+     * count over the quarter of glyph columns on the stem side (the left one, for a flag up or
+     * down).
+     *
+     * @param counts the count of strokes in each column of the glyph
+     * @return the median count of strokes at the stem
+     */
+    private static int strokesAtStem (int[] counts)
+    {
+        final int[] near = Arrays.copyOf(counts, Math.max(1, counts.length / 4));
+        Arrays.sort(near);
+
+        return near[near.length / 2];
+    }
+
+    //--------------//
+    // strokeCounts //
+    //--------------//
+    /**
+     * Count, in each column of a glyph, how many strokes a vertical line crosses.
+     *
+     * @param glyph the glyph to measure
+     * @return the count of strokes, per column from the left
+     */
+    private int[] strokeCounts (Glyph glyph)
     {
         final Rectangle box = glyph.getBounds();
         final RunTable table = glyph.getRunTable();
         final int minGap = Math.max(2, (int) Math.rint(constants.minFlagStrokeGap.getValue()
                 * sheet.getInterline()));
-        final int[] histo = new int[16];
+        final int[] counts = new int[box.width];
 
-        for (int x = box.width / 4; x < ((3 * box.width) / 4); x++) {
+        for (int x = 0; x < box.width; x++) {
             int runs = 0;
             int gap = minGap;
 
@@ -968,18 +1027,10 @@ public class SymbolsBuilder
                 }
             }
 
-            histo[Math.min(runs, 15)]++;
+            counts[x] = runs;
         }
 
-        int best = 0;
-
-        for (int i = 1; i < histo.length; i++) {
-            if (histo[i] > histo[best]) {
-                best = i;
-            }
-        }
-
-        return best;
+        return counts;
     }
 
     //-----------//
