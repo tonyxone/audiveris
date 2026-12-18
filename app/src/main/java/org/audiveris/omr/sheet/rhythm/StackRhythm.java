@@ -998,9 +998,22 @@ public class StackRhythm
             return ok;
         }
 
+        // The dots counted before the moves, to be set back exactly where a move is reverted
+        final Map<AbstractChordInter, Integer> counts = new LinkedHashMap<>();
+
         for (List<HeadInter[]> pairs : moves.values()) {
             for (HeadInter[] pair : pairs) {
+                for (HeadInter head : pair) {
+                    counts.putIfAbsent(head.getChord(), head.getChord().getDotsNumber());
+                }
+
                 moveDot(sig, pair[0], pair[1]);
+
+                // A chord whose other heads have no dot does not take the dot: both chords
+                // then keep the dots they were read with
+                if (pair[1].getChord().getDotsNumber() <= counts.get(pair[1].getChord())) {
+                    restoreDots(pair, counts);
+                }
             }
         }
 
@@ -1014,6 +1027,7 @@ public class StackRhythm
             } else {
                 for (HeadInter[] pair : entry.getValue()) {
                     moveDot(sig, pair[1], pair[0]);
+                    restoreDots(pair, counts);
                 }
 
                 reverted = true;
@@ -1021,6 +1035,17 @@ public class StackRhythm
         }
 
         return reverted ? doProcess() : result;
+    }
+
+    /**
+     * Set back the dots counted for the chords of a pair of heads before a dot was moved.
+     */
+    private static void restoreDots (HeadInter[] pair,
+                                     Map<AbstractChordInter, Integer> counts)
+    {
+        for (HeadInter head : pair) {
+            head.getChord().setDotsNumber(counts.get(head.getChord()));
+        }
     }
 
     /**
@@ -1043,6 +1068,14 @@ public class StackRhythm
         }
 
         sig.addEdge(dot, to, new AugmentationRelation());
+
+        // The relation counts the dots of its chord only when added by hand.
+        // The move may be reverted, so no dot of a chord that disagrees with it is deleted
+        for (HeadInter head : new HeadInter[] { from, to }) {
+            if (head.getChord() != null) {
+                head.getChord().countDots(false);
+            }
+        }
     }
 
     //-----------------//
