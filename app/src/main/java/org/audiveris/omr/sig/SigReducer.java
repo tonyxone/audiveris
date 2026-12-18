@@ -1722,6 +1722,13 @@ public class SigReducer
         if ((left instanceof AlterInter leftAlter) && isAlterPiece(right, leftAlter)) {
             right.decrease(1.0);
         } else if ((right instanceof AlterInter rightAlter) && isAlterPiece(left, rightAlter)) {
+        // A barline taken as a stem: the bit of an accidental just after it, or of a note
+        // just before it, is read as a poor hollow head on the barline. A real head is not that
+        // poor, so the stem gives way. Otherwise it wins and the measure is lost.
+        // A weak barline may itself be read along a chord stem: the stem stays.
+        if (isGoodBarline(left) && isPoorHeadStem(right)) {
+            right.decrease(1.0);
+        } else if (isGoodBarline(right) && isPoorHeadStem(left)) {
             left.decrease(1.0);
         }
 
@@ -1843,6 +1850,43 @@ public class SigReducer
         }
 
         return !heads.isEmpty() && heads.stream().allMatch(h -> isAlterPiece(h, alter));
+    //---------------//
+    // isGoodBarline //
+    //---------------//
+    /**
+     * Report whether the inter is a barline of a good own grade.
+     * <p>
+     * Real barlines are graded about .8. A barline candidate read along the stem of a chord, as
+     * on Debussy's Clair de lune, page 1, grades much lower.
+     *
+     * @param inter the inter to check
+     * @return true if so
+     */
+    private static boolean isGoodBarline (Inter inter)
+    {
+        return ((inter instanceof BarlineInter) || (inter instanceof StaffBarlineInter))
+                && (inter.getGrade() >= constants.minBarlineGradeOverStem.getValue());
+    }
+
+    //----------------//
+    // isPoorHeadStem //
+    //----------------//
+    /**
+     * Report whether the inter is a stem whose heads are all poor, by their own grade.
+     *
+     * @param inter the inter to check
+     * @return true if so
+     */
+    private static boolean isPoorHeadStem (Inter inter)
+    {
+        if (!(inter instanceof StemInter stem)) {
+            return false;
+        }
+
+        final Set<HeadInter> heads = stem.getHeads();
+        final double maxGrade = constants.maxBarlineStemHeadGrade.getValue();
+
+        return !heads.isEmpty() && heads.stream().allMatch(h -> h.getGrade() < maxGrade);
     }
 
     //-------------//
@@ -3013,6 +3057,13 @@ public class SigReducer
         private final Constant.Ratio maxPoorHollowHeadGrade = new Constant.Ratio(
                 0.4,
                 "Maximum own grade of a poor hollow head");
+        private final Constant.Ratio maxBarlineStemHeadGrade = new Constant.Ratio(
+                0.3,
+                "Maximum own grade of all heads of a stem that gives way to a barline");
+
+        private final Constant.Ratio minBarlineGradeOverStem = new Constant.Ratio(
+                0.7,
+                "Minimum own grade of a barline that a stem of poor heads gives way to");
     }
 
     //------------------//
