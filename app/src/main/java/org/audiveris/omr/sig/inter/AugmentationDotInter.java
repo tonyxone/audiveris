@@ -32,6 +32,7 @@ import org.audiveris.omr.sheet.Scale;
 import org.audiveris.omr.sheet.SystemInfo;
 import org.audiveris.omr.sheet.rhythm.MeasureStack;
 import org.audiveris.omr.sheet.rhythm.Voice;
+import org.audiveris.omr.sheet.vector.VectorSymbols;
 import org.audiveris.omr.sig.relation.AugmentationRelation;
 import org.audiveris.omr.sig.relation.DoubleDotRelation;
 import org.audiveris.omr.sig.relation.HeadStemRelation;
@@ -335,7 +336,24 @@ public class AugmentationDotInter
 
         final int minDx = scale.toPixels(DoubleDotRelation.getXOutGapMinimum(profile));
 
+        // The dots of a double dot read from pixels stand apart, by a third of an interline on
+        // the scans. Closer pieces are pieces of one glyph: the two strokes of a fingering "2" on
+        // a scan of Chopin's Etude op. 10 no. 5, a dot cut in two by a staff line, the ends of a
+        // sharp's strokes, the dashes of a "cresc." line, or a dot and a piece of itself. A PDF
+        // may draw the dots of a double dot as tight as that.
+        final boolean vectorPage = !VectorSymbols.of(system.getSheet()).isEmpty();
+        final int minEdgeGap = scale.toPixels(DoubleDotRelation.getEdgeGapMinimum());
+        final Rectangle dotBox = getBounds();
+
         for (Inter first : firsts) {
+            if (!vectorPage) {
+                final Rectangle firstBox = first.getBounds();
+
+                if ((dotBox.x - (firstBox.x + firstBox.width)) < minEdgeGap) {
+                    continue;
+                }
+            }
+
             Point refPt = first.getCenterRight();
             double xGap = dotCenter.x - refPt.x;
 

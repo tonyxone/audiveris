@@ -140,6 +140,19 @@ public class DoubleDotRelation
     }
 
     //-------------------//
+    // getEdgeGapMinimum //
+    //-------------------//
+    /**
+     * Report the minimum white gap between the boxes of two dots read from pixels.
+     *
+     * @return the minimum gap, as a fraction of interline
+     */
+    public static Scale.Fraction getEdgeGapMinimum ()
+    {
+        return constants.edgeGapMin;
+    }
+
+    //-------------------//
     // getXOutGapMinimum //
     //-------------------//
     public static Scale.Fraction getXOutGapMinimum (int profile)
@@ -180,6 +193,10 @@ public class DoubleDotRelation
 
         @SuppressWarnings("unused")
         private final Scale.Fraction xOutGapMin_p1 = new Scale.Fraction(0.1, "Idem for profile 1");
+
+        private final Scale.Fraction edgeGapMin = new Scale.Fraction(
+                0.28,
+                "Minimum white gap between the boxes of two dots read from pixels");
 
         private final Scale.Fraction yGapMax = new Scale.Fraction(
                 0.25,
