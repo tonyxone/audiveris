@@ -941,6 +941,14 @@ public class StackRhythm
             if (one.contains(all.get(i)) == one.contains(all.get(i - 1))) {
                 return null;
             }
+
+            // Chords stacked over one another are two voices at one time, not an alternation
+            final Rectangle b1 = ((HeadChordInter) all.get(i - 1)).getHeadsBounds();
+            final Rectangle b2 = ((HeadChordInter) all.get(i)).getHeadsBounds();
+
+            if (2 * GeoUtil.xGap(b1, b2) < Math.min(b1.width, b2.width)) {
+                return null;
+            }
         }
 
         return all;
