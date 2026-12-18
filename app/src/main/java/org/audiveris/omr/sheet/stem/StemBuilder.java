@@ -600,13 +600,19 @@ public class StemBuilder
     //-----------//
     /**
      * Report the possible stem length, before hitting a too large gap.
+     * <p>
+     * A head may retry linking at a profile higher than the one its items were retrieved for.
+     * If a gap too large for that profile stopped the retrieval, no length is known beyond it,
+     * so the length at the highest known profile below applies.
      *
      * @param profile desired profile level for max gap value
      * @return possible stem length
      */
     public int getLength (int profile)
     {
-        return lengthMap.get(profile);
+        final Entry<Integer, Integer> entry = lengthMap.floorEntry(profile);
+
+        return (entry != null) ? entry.getValue() : 0;
     }
 
     //-------------//
