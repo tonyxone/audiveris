@@ -1386,6 +1386,10 @@ public class OctaveShiftInter
      * Retrieve the value glyph that a dotted line starts from: the tall piece of ink nearest
      * left of the line start, across the line ordinate, with the pieces just left of it, as the
      * "1" of "15". A fingering between the value and the line is too small to be taken.
+     * <p>
+     * When no such piece ends near the line, the value may be printed with its italic suffix, as
+     * "8va": the letters, shorter than a digit, lie between the value and the line, and are
+     * taken with the value.
      *
      * @param buf       the binary image
      * @param start     the line start
@@ -1399,9 +1403,9 @@ public class OctaveShiftInter
                                      Sheet sheet)
     {
         final Rectangle region = new Rectangle(
-                start.x - (3 * interline),
+                start.x - (6 * interline),
                 start.y - (2 * interline),
-                (3 * interline) + (interline / 2),
+                (6 * interline) + (interline / 2),
                 4 * interline).intersection(new Rectangle(0, 0, buf.getWidth(), buf.getHeight()));
 
         if (region.isEmpty()) {
@@ -1475,23 +1479,45 @@ public class OctaveShiftInter
         final double minHeight = constants.minDottedValueHeight.getValue() * interline;
         final double maxHeight = constants.maxDottedValueHeight.getValue() * interline;
         final double maxWidth = constants.maxDottedValueWidth.getValue() * interline;
-        Glyph best = null;
+        final List<Glyph> letters = new ArrayList<>();
+        Glyph best = rightmostPiece(
+                pieces,
+                start.y,
+                start.x,
+                2 * interline,
+                minHeight,
+                maxHeight,
+                maxWidth,
+                interline);
 
-        for (Glyph piece : pieces) {
-            final Rectangle b = piece.getBounds();
-            final int right = b.x + b.width;
+        if (best == null) {
+            // The value may come with its suffix: at most two letters, shorter than a digit
+            final double minLetterHeight = constants.minSuffixHeight.getValue() * interline;
+            final double maxLetterWidth = constants.maxValueWidth.getValue() * interline;
+            int anchor = start.x;
 
-            if ((b.height < minHeight) || (b.height > maxHeight) || (b.width > maxWidth)
-                    || (b.y > start.y + (interline / 2)) || (b.y + b.height < start.y)
-                    || (right > start.x + (interline / 2)) || (right < start.x - (2
-                            * interline))) {
-                continue;
+            while (letters.size() < 2) {
+                final Glyph letter = rightmostPiece(
+                        pieces,
+                        start.y,
+                        anchor,
+                        interline,
+                        minLetterHeight,
+                        minHeight - 1,
+                        maxLetterWidth,
+                        interline);
+
+                if ((letter == null) || letters.contains(letter)) {
+                    break;
+                }
+
+                letters.add(letter);
+                anchor = letter.getLeft();
             }
 
-            if ((best == null) || (right > (best.getLeft() + best.getWidth()))) {
-                best = piece;
+            if (letters.isEmpty()) {
+                return null;
             }
-        }
 
         return best;
     }
@@ -1511,6 +1537,26 @@ public class OctaveShiftInter
     {
         final ByteProcessor copy = (ByteProcessor) img.duplicate();
         final int w = img.getWidth();
+            best = rightmostPiece(
+                    pieces,
+                    start.y,
+                    anchor,
+                    interline,
+                    minHeight,
+                    maxHeight,
+                    maxWidth,
+                    interline);
+
+            if (best == null) {
+                return null;
+            }
+        }
+
+        // A value of two digits
+        final List<Glyph> parts = new ArrayList<>(List.of(best));
+        parts.addAll(letters);
+        final Rectangle bestBox = best.getBounds();
+        final int maxGap = (int) Math.ceil(constants.maxDigitGap.getValue() * interline);
 
         for (int y = 0; y < img.getHeight(); y++) {
             int x = 0;
@@ -1534,10 +1580,61 @@ public class OctaveShiftInter
                 }
 
                 x = end;
+            if ((piece != best) && (b.x + b.width <= bestBox.x) && (bestBox.x - (b.x + b.width)
+                    <= maxGap) && (b.height >= minHeight) && (b.height <= maxHeight)
+                    && (b.width <= maxWidth) && (b.y < bestBox.y + bestBox.height)
+                    && (b.y + b.height > bestBox.y)) {
+                parts.add(piece);
             }
         }
 
         return copy;
+    }
+
+    //---------------//
+    // rightmostPiece //
+    //---------------//
+    /**
+     * Report the piece of ink, among the provided ones, that ends nearest left of an abscissa,
+     * across the line ordinate, within the provided size limits.
+     *
+     * @param pieces    the candidate pieces
+     * @param lineY     the line ordinate
+     * @param anchor    the abscissa that the piece must end near
+     * @param maxGap    the maximum gap from the piece right end to the anchor
+     * @param minHeight the minimum piece height
+     * @param maxHeight the maximum piece height
+     * @param maxWidth  the maximum piece width
+     * @param interline the staff interline
+     * @return the piece found, or null
+     */
+    private static Glyph rightmostPiece (List<Glyph> pieces,
+                                         int lineY,
+                                         int anchor,
+                                         int maxGap,
+                                         double minHeight,
+                                         double maxHeight,
+                                         double maxWidth,
+                                         int interline)
+    {
+        Glyph best = null;
+
+        for (Glyph piece : pieces) {
+            final Rectangle b = piece.getBounds();
+            final int right = b.x + b.width;
+
+            if ((b.height < minHeight) || (b.height > maxHeight) || (b.width > maxWidth)
+                    || (b.y > lineY + (interline / 2)) || (b.y + b.height < lineY)
+                    || (right > anchor + (interline / 2)) || (right < anchor - maxGap)) {
+                continue;
+            }
+
+            if ((best == null) || (right > (best.getLeft() + best.getWidth()))) {
+                best = piece;
+            }
+        }
+
+        return best;
     }
 
     //------------------//
@@ -1546,7 +1643,8 @@ public class OctaveShiftInter
     /**
      * Report where the dotted lines of a region start: rows of small isolated dots or dashes,
      * at most an interline apart, over several interlines. A note crossing a line may cut it on
-     * some rows: the pieces of a line found on nearby rows are merged.
+     * some rows: the pieces of a line found on nearby rows are merged. Within a line, a dash may
+     * be stuck to a speck of noise on a scan: a run up to twice the dash length goes on with it.
      *
      * @param buf       the binary image
      * @param region    the region to browse
@@ -1593,12 +1691,9 @@ public class OctaveShiftInter
                 }
 
                 final int runEnd = c - 1;
-                final boolean isDot = ((runEnd - runStart + 1) <= maxDash) && isIsolated(
-                        buf,
-                        runStart,
-                        runEnd,
-                        r,
-                        clearance);
+                final int runLength = runEnd - runStart + 1;
+                final boolean isDot = ((runLength <= maxDash) || ((last >= 0) && (runLength
+                        <= 2 * maxDash))) && isIsolated(buf, runStart, runEnd, r, clearance);
 
                 if (isDot && (last >= 0) && ((runStart - last - 1) <= interline)) {
                     dots++;
@@ -2277,6 +2372,10 @@ public class OctaveShiftInter
         private final Constant.Ratio maxDottedValueWidth = new Constant.Ratio(
                 2.0,
                 "Maximum width, in interlines, of a digit of an octave value before a dotted line");
+
+        private final Constant.Ratio minSuffixHeight = new Constant.Ratio(
+                0.7,
+                "Minimum height, in interlines, of a suffix letter of an octave value (as \"va\")");
 
         private final Constant.Ratio maxDigitGap = new Constant.Ratio(
                 0.4,
