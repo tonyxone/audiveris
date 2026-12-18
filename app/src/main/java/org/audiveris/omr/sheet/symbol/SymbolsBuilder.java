@@ -28,6 +28,7 @@ import org.audiveris.omr.constant.Constant;
 import org.audiveris.omr.constant.ConstantSet;
 import org.audiveris.omr.glyph.Glyph;
 import org.audiveris.omr.glyph.GlyphCluster;
+import org.audiveris.omr.glyph.GlyphFactory;
 import org.audiveris.omr.glyph.GlyphGroup;
 import org.audiveris.omr.glyph.GlyphLink;
 import org.audiveris.omr.glyph.Glyphs;
@@ -1723,6 +1724,27 @@ public class SymbolsBuilder
         return (top.length > 0) && (top[0].shape == Shape.G_CLEF);
     }
 
+    //----------//
+    // topShape //
+    //----------//
+    /**
+     * Report the best acceptable shape for a glyph.
+     *
+     * @param glyph the glyph to classify
+     * @return the best shape, or null if none is acceptable
+     */
+    private Shape topShape (Glyph glyph)
+    {
+        final Evaluation[] top = classifier.evaluate(
+                glyph,
+                system,
+                1,
+                Grades.symbolMinGrade,
+                EnumSet.of(Classifier.Condition.CHECKED));
+
+        return (top.length > 0) ? top[0].shape : null;
+    }
+
     //------------------//
     // getSymbolsGlyphs //
     //------------------//
@@ -1931,6 +1953,38 @@ public class SymbolsBuilder
         final SimpleGraph<Glyph, GlyphLink> subGraph;
         subGraph = GlyphCluster.getSubGraph(subSet, systemGraph, true);
         new GlyphCluster(new SymbolAdapter(subGraph), GlyphGroup.SYMBOL).decompose();
+
+        // A lighter part stuck to a heavy one may belong to it, as the dots of a bass clef do to
+        // its body (Chopin's etude op.10 no.5, bar 83 on a scan): each heavy part is read once
+        // more, together with the lighter parts stuck to it. Only clefs and flags are kept from
+        // this, as a stray dot also makes a tuplet sign or a fermata of many a fragment (Debussy's
+        // arabesque no.1, bar 51), and only when the heavy part alone reads otherwise
+        for (Glyph heavy : subSet) {
+            final List<Glyph> parts = new ArrayList<>();
+
+            for (Glyph light : rest) {
+                final GlyphLink link = systemGraph.getEdge(heavy, light);
+
+                if ((link instanceof GlyphLink.Nearby)
+                        && (((GlyphLink.Nearby) link).getDistance() <= params.maxStuckGap)) {
+                    parts.add(light);
+                }
+            }
+
+            if (!parts.isEmpty()) {
+                parts.add(heavy);
+
+                final Glyph compound = GlyphFactory.buildGlyph(parts);
+                final Shape shape = topShape(compound);
+
+                if ((shape != null)
+                        && (ShapeSet.Clefs.contains(shape) || ShapeSet.Flags.contains(shape))
+                        && (shape != topShape(heavy))) {
+                    compound.addGroup(GlyphGroup.SYMBOL);
+                    evaluateGlyph(compound);
+                }
+            }
+        }
 
         // The lighter parts left are read one by one, as dots only
         for (Glyph glyph : rest) {
@@ -2230,6 +2284,10 @@ public class SymbolsBuilder
                 0.8,
                 "Maximum distance between two compound parts");
 
+        private final Scale.Fraction maxStuckGap = new Scale.Fraction(
+                0.15,
+                "Maximum distance between a heavy part of a big set and a lighter part read with it");
+
         private final Constant.Ratio maxLineDotGrade = new Constant.Ratio(
                 0.5,
                 "Maximum grade of a dot for a new try without the staff line it touches");
@@ -2269,6 +2327,8 @@ public class SymbolsBuilder
     {
         final double maxGap;
 
+        final double maxStuckGap;
+
         final int maxSymbolWidth;
 
         final int maxSymbolHeight;
@@ -2282,6 +2342,7 @@ public class SymbolsBuilder
         Parameters (Scale scale)
         {
             maxGap = scale.toPixelsDouble(constants.maxGap);
+            maxStuckGap = scale.toPixelsDouble(constants.maxStuckGap);
             maxSymbolWidth = scale.toPixels(constants.maxSymbolWidth);
             maxSymbolHeight = scale.toPixels(constants.maxSymbolHeight);
             smallChordMargin = scale.toPixels(constants.smallChordMargin);
