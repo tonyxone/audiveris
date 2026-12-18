@@ -1347,13 +1347,23 @@ public class BeamsBuilder
             newItem.setVip(true);
         }
 
-        Impacts impacts = computeBeamImpacts(newItem, true, true, distImpact, itemParams);
+        // A hook still short enough stays a hook: reaching a stem, or a stroke taken for one,
+        // does not make a beam of it (Chopin's etude op.10 no.12, bar 32 on a scan: the hook of
+        // a 16th, stretched by 2 pixels to the sharp before it, became a beam with one stem)
+        final boolean staysHook = (beam instanceof BeamHookInter)
+                && ((newMedian.getX2() - newMedian.getX1()) <= itemParams.maxHookWidth);
+        final Impacts impacts = staysHook ? computeHookImpacts(newItem, distImpact, itemParams)
+                : computeBeamImpacts(newItem, true, true, distImpact, itemParams);
+        final double minGrade = staysHook ? BeamHookInter.getMinGrade() : BeamInter.getMinGrade();
 
-        if ((impacts != null) && (impacts.getGrade() >= BeamInter.getMinGrade())) {
-            final AbstractBeamInter newBeam = itemParams.isSmall ? new SmallBeamInter(
+        if ((impacts != null) && (impacts.getGrade() >= minGrade)) {
+            final AbstractBeamInter newBeam = staysHook ? new BeamHookInter(
                     impacts,
                     newMedian,
-                    height) : new BeamInter(impacts, newMedian, height);
+                    height) : itemParams.isSmall ? new SmallBeamInter(
+                            impacts,
+                            newMedian,
+                            height) : new BeamInter(impacts, newMedian, height);
 
             if (beam.isVip()) {
                 newBeam.setVip(true);
@@ -1599,6 +1609,20 @@ public class BeamsBuilder
 
                 // Check connection point & beam slopes are OK
                 Line2D otherMedian = other.getMedian();
+
+                // A rival reading of the same pixels, such as the hook read on a short item also
+                // read as a beam, is no beam on the side
+                final double overlap = Math.min(median.getX2(), otherMedian.getX2())
+                        - Math.max(median.getX1(), otherMedian.getX1());
+                final double shorter = Math.min(
+                        median.getX2() - median.getX1(),
+                        otherMedian.getX2() - otherMedian.getX1());
+
+                if (overlap > (shorter * constants.maxSideBeamOverlap.getValue())) {
+                    it.remove();
+
+                    continue;
+                }
 
                 if ((Math.abs(LineUtil.getSlope(otherMedian) - slope) > maxSlopeDiff)
                         || (otherMedian.ptLineDist(endPt) > params.maxBeamsGapY)) {
@@ -2062,6 +2086,10 @@ public class BeamsBuilder
         private final Scale.Fraction maxDistanceToBorder = new Scale.Fraction(
                 0.15,
                 "Maximum mean distance to average beam border");
+
+        private final Constant.Ratio maxSideBeamOverlap = new Constant.Ratio(
+                0.5,
+                "Maximum overlap of a side beam, as ratio of the shorter width of both beams");
 
         private final Constant.Ratio minStuckHookBaseGrade = new Constant.Ratio(
                 0.3,
