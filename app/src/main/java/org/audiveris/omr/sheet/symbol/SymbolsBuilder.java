@@ -2268,7 +2268,7 @@ public class SymbolsBuilder
                 "Maximum gap from the bottom of a small bass clef up from the bottom line of its staff");
 
         private final Constant.Ratio minBassClefChangeEval = new Constant.Ratio(
-                0.3,
+                0.25,
                 "Minimum classifier grade of an F clef for a small bass clef change on a scan");
 
         private final Constant.Ratio clefChangeGrade = new Constant.Ratio(
