@@ -39,6 +39,7 @@ import org.audiveris.omr.run.Orientation;
 import org.audiveris.omr.run.RunTable;
 import org.audiveris.omr.run.RunTableFactory;
 import org.audiveris.omr.score.TimeRational;
+import org.audiveris.omr.sheet.Picture;
 import org.audiveris.omr.sheet.Scale;
 import org.audiveris.omr.sheet.Sheet;
 import org.audiveris.omr.sheet.Staff;
@@ -61,8 +62,10 @@ import org.audiveris.omr.sig.inter.SmallChordInter;
 import org.audiveris.omr.sig.inter.StemInter;
 import org.audiveris.omr.sig.inter.TimeCustomInter;
 import org.audiveris.omr.sig.inter.TupletInter;
+import org.audiveris.omr.sig.relation.BeamStemRelation;
 import org.audiveris.omr.sig.relation.Exclusion;
 import org.audiveris.omr.sig.relation.FlagStemRelation;
+import org.audiveris.omr.sig.relation.HeadStemRelation;
 import org.audiveris.omr.sig.relation.NoExclusion;
 import org.audiveris.omr.sig.relation.Relation;
 import org.audiveris.omr.util.Dumping;
@@ -81,6 +84,7 @@ import java.awt.Point;
 import java.awt.Rectangle;
 import java.awt.geom.Point2D;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Collections;
 import java.util.EnumSet;
 import java.util.HashSet;
@@ -300,6 +304,9 @@ public class SymbolsBuilder
         }
         // An accidental right before a head, at its height, is read even with a poor match
         evals = withAlterBeforeHead(glyph, closestStaff, evals);
+        // A flag of two or three strokes that the classifier scores too low on a scan is read
+        // from its strokes
+        evals = withCountedFlag(glyph, closestStaff, evals);
 
         // A flag the PDF draws there is proposed, from its own pixels, when the classifier proposes
         // no flag for the glyph and none is there yet: it may score a plain flag too low to keep it
@@ -1005,6 +1012,307 @@ public class SymbolsBuilder
         }
 
         return evals;
+    //-----------------//
+    // withCountedFlag //
+    //-----------------//
+    /**
+     * Propose, for a glyph on a scan at the free end of a stem, the flag of as many strokes
+     * as the glyph shows, when the classifier proposes no flag for it.
+     * <p>
+     * The classifier scores the flags of two or more strokes of some engravings poorly: none of
+     * the 43 upward triple flags of the scanned Toccata in D minor of Bach is read, nor about a
+     * third of the downward ones, so these 32nd notes become quarter notes. Such a flag is a stack
+     * of slanted strokes on the right of a stem end, which no beam reaches: a vertical line
+     * through its middle crosses each stroke once.
+     * <p>
+     * Four strokes are not counted: no scanned classic has a 64th flag, and a single flag that
+     * touches a fingering below it can show four.
+     *
+     * @param glyph the glyph to check
+     * @param staff the closest staff
+     * @param evals the classifier evaluations of the glyph
+     * @return the evaluations, with the counted flags first if any
+     */
+    private Evaluation[] withCountedFlag (Glyph glyph,
+                                          Staff staff,
+                                          Evaluation[] evals)
+    {
+        if (!VectorSymbols.of(sheet).isEmpty() || isFlagged(glyph, evals)) {
+            return evals;
+        }
+
+        // A glyph the classifier recognizes as something else is left to it
+        if ((evals.length > 0) && (evals[0].grade >= constants.maxCountedFlagRivalGrade.getValue())) {
+            return evals;
+        }
+
+        final Rectangle box = glyph.getBounds();
+        final double interline = staff.getSpecificInterline();
+        final double width = box.width / interline;
+        final double height = box.height / interline;
+
+        if ((width < constants.minCountedFlagWidth.getValue())
+                || (width > constants.maxCountedFlagWidth.getValue())
+                || (height > constants.maxCountedFlagHeight.getValue())) {
+            return evals;
+        }
+
+        final int[] counts = strokeCounts(glyph);
+        final int strokes = flagStrokes(counts);
+
+        if ((strokes < 2) || (strokes > 3)
+                || (height < (strokes * constants.minCountedFlagStrokeHeight.getValue()))) {
+            return evals;
+        }
+
+        // Each stroke of a flag grows from the stem: a symbol touching a flag on its far side,
+        // such as a fingering below a single flag, adds strokes away from the stem only
+        final int atStem = strokesAtStem(counts);
+
+        if (atStem < strokes) {
+            logger.debug("{} has {} strokes but {} at its stem", glyph, strokes, atStem);
+
+            return evals;
+        }
+
+        final StemInter stem = freeStemBefore(box, interline);
+
+        if (stem == null) {
+            return evals;
+        }
+
+        // The heads on the stem tell its direction: a short stem may run all along the flag
+        final int dir = stem.computeDirection();
+
+        if (dir == 0) {
+            return evals;
+        }
+
+        final boolean up = dir < 0;
+
+        // The spine of a clef has the loop of the clef on its other side, while a flag stem has
+        // nothing there, except its head along a long flag: the half at the stem end is checked
+        final double inkBefore = inkBefore(stem, box, up, interline);
+
+        if (inkBefore > constants.maxCountedFlagInkBefore.getValue()) {
+            logger.debug("{} has ink {} before its stem", glyph, inkBefore);
+
+            return evals;
+        }
+        final Shape shape = (strokes == 2) ? (up ? Shape.FLAG_2 : Shape.FLAG_2_DOWN)
+                : (up ? Shape.FLAG_3 : Shape.FLAG_3_DOWN);
+
+        logger.debug("{} read as {} from {} strokes", glyph, shape, strokes);
+
+        final Evaluation[] withFlag = new Evaluation[evals.length + 1];
+        withFlag[0] = new Evaluation(shape, constants.countedFlagGrade.getValue());
+        System.arraycopy(evals, 0, withFlag, 1, evals.length);
+
+        return withFlag;
+    }
+
+    //-------------//
+    // flagStrokes //
+    //-------------//
+    /**
+     * Report how many strokes a vertical line crosses, through the middle half of a glyph,
+     * as the most frequent count over its columns.
+     *
+     * @param counts the count of strokes in each column of the glyph
+     * @return the most frequent count of strokes
+     */
+    private static int flagStrokes (int[] counts)
+    {
+        final int[] histo = new int[16];
+
+        for (int x = counts.length / 4; x < ((3 * counts.length) / 4); x++) {
+            histo[Math.min(counts[x], 15)]++;
+        }
+
+        int best = 0;
+
+        for (int i = 1; i < histo.length; i++) {
+            if (histo[i] > histo[best]) {
+                best = i;
+            }
+        }
+
+        return best;
+    }
+
+    //---------------//
+    // strokesAtStem //
+    //---------------//
+    /**
+     * Report how many strokes a vertical line crosses next to the stem, as the upper median
+     * count over the quarter of glyph columns on the stem side (the left one, for a flag up or
+     * down).
+     *
+     * @param counts the count of strokes in each column of the glyph
+     * @return the median count of strokes at the stem
+     */
+    private static int strokesAtStem (int[] counts)
+    {
+        final int[] near = Arrays.copyOf(counts, Math.max(1, counts.length / 4));
+        Arrays.sort(near);
+
+        return near[near.length / 2];
+    }
+
+    //--------------//
+    // strokeCounts //
+    //--------------//
+    /**
+     * Count, in each column of a glyph, how many strokes a vertical line crosses.
+     *
+     * @param glyph the glyph to measure
+     * @return the count of strokes, per column from the left
+     */
+    private int[] strokeCounts (Glyph glyph)
+    {
+        final Rectangle box = glyph.getBounds();
+        final RunTable table = glyph.getRunTable();
+        final int minGap = Math.max(2, (int) Math.rint(constants.minFlagStrokeGap.getValue()
+                * sheet.getInterline()));
+        final int[] counts = new int[box.width];
+
+        for (int x = 0; x < box.width; x++) {
+            int runs = 0;
+            int gap = minGap;
+
+            for (int y = 0; y < box.height; y++) {
+                if (table.contains(new Point(x, y))) {
+                    if (gap >= minGap) {
+                        runs++;
+                    }
+
+                    gap = 0;
+                } else {
+                    gap++;
+                }
+            }
+
+            counts[x] = runs;
+        }
+
+        return counts;
+    }
+
+    //-----------//
+    // inkBefore //
+    //-----------//
+    /**
+     * Report the ratio of ink, staff lines excluded, on the left of a stem along the half of a
+     * glyph on its right which is at the stem end.
+     *
+     * @param stem      the stem
+     * @param box       the glyph box
+     * @param up        true for the top end, false for the bottom end
+     * @param interline the staff interline
+     * @return the ratio of inked pixels
+     */
+    private double inkBefore (StemInter stem,
+                              Rectangle box,
+                              boolean up,
+                              double interline)
+    {
+        final ByteProcessor buf = sheet.getPicture().getSource(Picture.SourceKey.NO_STAFF);
+        final Rectangle sb = stem.getBounds();
+        final int x1 = sb.x - 2;
+        final int x0 = Math.max(0, x1 - (int) Math.rint(constants.countedFlagInkWidth.getValue()
+                * interline));
+        final int yMid = box.y + (box.height / 2);
+        final int y0 = Math.max(0, up ? box.y : yMid);
+        final int y1 = Math.min(buf.getHeight(), up ? yMid : (box.y + box.height));
+        int ink = 0;
+        int total = 0;
+
+        for (int y = y0; y < y1; y++) {
+            for (int x = x0; x < x1; x++) {
+                total++;
+
+                if (buf.get(x, y) == 0) {
+                    ink++;
+                }
+            }
+        }
+
+        return (total > 0) ? (double) ink / total : 0;
+    }
+
+    //-------------------//
+    // hasOnlyBlackHeads //
+    //-------------------//
+    /**
+     * Report whether a stem has heads, all black.
+     *
+     * @param stem the stem
+     * @return true if so
+     */
+    private boolean hasOnlyBlackHeads (StemInter stem)
+    {
+        final SIGraph sig = system.getSig();
+        int count = 0;
+
+        for (Relation rel : sig.getRelations(stem, HeadStemRelation.class)) {
+            if (sig.getOppositeInter(stem, rel).getShape() != Shape.NOTEHEAD_BLACK) {
+                return false;
+            }
+
+            count++;
+        }
+
+        return count > 0;
+    }
+
+    //----------------//
+    // freeStemBefore //
+    //----------------//
+    /**
+     * Report the stem, if any, which ends along the left side of a box and which no beam
+     * reaches.
+     *
+     * @param box       the glyph box
+     * @param interline the staff interline
+     * @return the stem found or null
+     */
+    private StemInter freeStemBefore (Rectangle box,
+                                      double interline)
+    {
+        final SIGraph sig = system.getSig();
+        final double maxDx = constants.maxCountedFlagStemDx.getValue() * interline;
+        final double maxDy = constants.maxCountedFlagStemDy.getValue() * interline;
+
+        for (Inter inter : sig.inters(StemInter.class)) {
+            final StemInter stem = (StemInter) inter;
+            final Rectangle sb = stem.getBounds();
+            final double dx = box.x - (sb.x + sb.width);
+
+            if ((dx < -sb.width) || (dx > maxDx)) {
+                continue;
+            }
+
+            // The glyph lies along the top end or the bottom end of the stem
+            final boolean atTop = Math.abs(box.y - sb.y) <= maxDy;
+            final boolean atBottom = Math.abs((box.y + box.height) - (sb.y + sb.height)) <= maxDy;
+
+            if (!atTop && !atBottom) {
+                continue;
+            }
+
+            if (!sig.getRelations(stem, BeamStemRelation.class).isEmpty()) {
+                continue;
+            }
+
+            // Only a black head takes a flag: a fingering may stand by the stem of a half note
+            if (!hasOnlyBlackHeads(stem)) {
+                continue;
+            }
+
+            return stem;
+        }
+
+        return null;
     }
 
     //-----------//
@@ -1679,6 +1987,50 @@ public class SymbolsBuilder
         private final Constant.Ratio drawnDynamicsGrade = new Constant.Ratio(
                 0.8,
                 "Grade given to a dynamic that the PDF draws");
+
+        private final Constant.Ratio countedFlagGrade = new Constant.Ratio(
+                0.6,
+                "Grade given to a flag read from its strokes on a scan");
+
+        private final Constant.Ratio maxCountedFlagRivalGrade = new Constant.Ratio(
+                0.3,
+                "Classifier grade of another shape from which a glyph is not read as a flag");
+
+        private final Scale.Fraction minCountedFlagWidth = new Scale.Fraction(
+                0.5,
+                "Minimum width of a flag read from its strokes");
+
+        private final Scale.Fraction maxCountedFlagWidth = new Scale.Fraction(
+                1.4,
+                "Maximum width of a flag read from its strokes");
+
+        private final Scale.Fraction maxCountedFlagHeight = new Scale.Fraction(
+                5.0,
+                "Maximum height of a flag read from its strokes");
+
+        private final Scale.Fraction minCountedFlagStrokeHeight = new Scale.Fraction(
+                0.7,
+                "Minimum height per stroke of a flag read from its strokes");
+
+        private final Scale.Fraction minFlagStrokeGap = new Scale.Fraction(
+                0.1,
+                "Minimum white gap between two strokes of a flag");
+
+        private final Scale.Fraction countedFlagInkWidth = new Scale.Fraction(
+                0.6,
+                "Width checked for ink on the left of the stem of a flag read from its strokes");
+
+        private final Constant.Ratio maxCountedFlagInkBefore = new Constant.Ratio(
+                0.15,
+                "Maximum ratio of ink on the left of the stem of a flag read from its strokes");
+
+        private final Scale.Fraction maxCountedFlagStemDx = new Scale.Fraction(
+                0.3,
+                "Maximum gap between a stem and a flag read from its strokes");
+
+        private final Scale.Fraction maxCountedFlagStemDy = new Scale.Fraction(
+                1.0,
+                "Maximum vertical gap between the end of a stem and a flag read from its strokes");
 
         private final Constant.Ratio minFlagGrade = new Constant.Ratio(
                 0.5,
