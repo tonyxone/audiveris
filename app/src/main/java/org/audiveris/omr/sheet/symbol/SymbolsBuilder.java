@@ -313,16 +313,6 @@ public class SymbolsBuilder
             }
         }
 
-        // A double sharp the classifier scores too low, often cut in two by a staff line on a
-        // scan, is read from its shape
-        if (isDoubleSharpShaped(glyph)) {
-            evals = withDoubleSharp(evals);
-        }
-        // An accidental right before a head, at its height, is read even with a poor match
-        evals = withAlterBeforeHead(glyph, closestStaff, evals);
-        // A flag of two or three strokes that the classifier scores too low on a scan is read
-        // from its strokes
-        evals = withCountedFlag(glyph, closestStaff, evals);
         if (dotsOnly) {
             if ((evals.length == 0) || (evals[0].shape != Shape.DOT_set)) {
                 return;
@@ -357,6 +347,18 @@ public class SymbolsBuilder
             factory.createAugmentationDotCandidate(evals[0], glyph, closestStaff);
 
             return;
+        }
+
+        // A double sharp the classifier scores too low, often cut in two by a staff line on a
+        // scan, is read from its shape
+        if (isDoubleSharpShaped(glyph)) {
+            evals = withDoubleSharp(evals);
+        }
+        // An accidental right before a head, at its height, is read even with a poor match
+        evals = withAlterBeforeHead(glyph, closestStaff, evals);
+        // A flag of two or three strokes that the classifier scores too low on a scan is read
+        // from its strokes
+        evals = withCountedFlag(glyph, closestStaff, evals);
         // A flag whose tail end touches a dot is read too poorly to be kept: it is read again
         // without the dot, and the dot on its own (Bach's first prelude of the WTC on a scan, bar
         // 28: the flag of a dotted eighth runs into its dot)
@@ -1086,6 +1088,8 @@ public class SymbolsBuilder
         }
 
         return evals;
+    }
+
     //-----------------//
     // withCountedFlag //
     //-----------------//
@@ -1387,6 +1391,8 @@ public class SymbolsBuilder
         }
 
         return null;
+    }
+
     //------------//
     // isPoorFlag //
     //------------//
@@ -1718,6 +1724,8 @@ public class SymbolsBuilder
         kept.add(0, new Evaluation(Shape.DOUBLE_SHARP, grade));
 
         return kept.toArray(Evaluation[]::new);
+    }
+
     //------------------//
     // scannedRestShape //
     //------------------//
@@ -1785,6 +1793,8 @@ public class SymbolsBuilder
         }
 
         return shape;
+    }
+
     //------------------//
     // isBassClefChange //
     //------------------//

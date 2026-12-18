@@ -1496,6 +1496,8 @@ public class SigReducer
                 }
             }
         }
+    }
+
     //----------------------//
     // detectArpeggioPieces //
     //----------------------//
@@ -1749,6 +1751,9 @@ public class SigReducer
         if ((left instanceof AlterInter leftAlter) && isAlterPiece(right, leftAlter)) {
             right.decrease(1.0);
         } else if ((right instanceof AlterInter rightAlter) && isAlterPiece(left, rightAlter)) {
+            left.decrease(1.0);
+        }
+
         // A barline taken as a stem: the bit of an accidental just after it, or of a note
         // just before it, is read as a poor hollow head on the barline. A real head is not that
         // poor, so the stem gives way. Otherwise it wins and the measure is lost. So does the
@@ -1973,6 +1978,8 @@ public class SigReducer
         }
 
         return !heads.isEmpty() && heads.stream().allMatch(h -> isAlterPiece(h, alter));
+    }
+
     //---------------//
     // isGoodBarline //
     //---------------//

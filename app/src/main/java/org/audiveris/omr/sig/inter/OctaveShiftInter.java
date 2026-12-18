@@ -151,13 +151,6 @@ public class OctaveShiftInter
     private static final Pattern DASHED_OCTAVE_WORD = Pattern.compile(
             "\\(?(8|15|22)(va|vb|ma|mb|ba)?\\)?['\"`\u2018\u2019\u201C\u201D.,_~\\-\u2013\u2014]{3,}.*");
 
-    /**
-     * A full octave value followed by specks the text recognition took in, as "8va_." where a
-     * tenuto lies under the "8va" of Debussy's Clair de lune, bar 25, on a scan.
-     */
-    private static final Pattern SPECKED_OCTAVE_WORD = Pattern.compile(
-            "\\(?(8|15|22)(va|vb|ma|mb|ba)\\)?['\"`\u2018\u2019\u201C\u201D.,_~\\-\u2013\u2014]+");
-
     /** For comparing interpretations by increasing staff id. */
     public static final Comparator<Inter> byStaffId = (Inter i1,
                                                        Inter i2) -> Integer.compare(
@@ -1173,13 +1166,8 @@ public class OctaveShiftInter
                     continue;
                 }
             } else {
-                // The value may come with the dashes of its line, and with what lies beyond,
-                // or with a few specks
+                // The value may come with the dashes of its line, and with what lies beyond
                 matcher = DASHED_OCTAVE_WORD.matcher(word.getValue());
-
-                if (!matcher.matches()) {
-                    matcher = SPECKED_OCTAVE_WORD.matcher(word.getValue());
-                }
 
                 if (!matcher.matches() || ((glyph = leadingPiece(glyph, word.getValue(), sheet)) == null)) {
                     continue;
@@ -1420,12 +1408,14 @@ public class OctaveShiftInter
             buf.resetRoi();
         }
 
-        final double minHeight = constants.minDottedValueHeight.getValue() * interline;
-        final double maxWidth = constants.maxDottedValueWidth.getValue() * interline;
         List<Glyph> pieces = GlyphFactory.buildGlyphs(
                 new RunTableFactory(Orientation.VERTICAL).createTable(crop),
                 region.getLocation());
-        Glyph best = bestValuePiece(pieces, start, interline);
+        final double minHeight = constants.minDottedValueHeight.getValue() * interline;
+        final double maxHeight = constants.maxDottedValueHeight.getValue() * interline;
+        final double maxWidth = constants.maxDottedValueWidth.getValue() * interline;
+        final List<Glyph> letters = new ArrayList<>();
+        Glyph best = valueDigit(pieces, start, interline, letters);
 
         if (best == null) {
             // A slur may touch the value: its long rows are erased
@@ -1434,7 +1424,7 @@ public class OctaveShiftInter
                             crop,
                             (int) Math.ceil(maxWidth))),
                     region.getLocation());
-            best = bestValuePiece(pieces, start, interline);
+            best = valueDigit(pieces, start, interline, letters);
         }
 
         if (best == null) {
@@ -1443,6 +1433,7 @@ public class OctaveShiftInter
 
         // A value of two digits
         final List<Glyph> parts = new ArrayList<>(List.of(best));
+        parts.addAll(letters);
         final Rectangle bestBox = best.getBounds();
         final int maxGap = (int) Math.ceil(constants.maxDigitGap.getValue() * interline);
 
@@ -1450,7 +1441,8 @@ public class OctaveShiftInter
             final Rectangle b = piece.getBounds();
 
             if ((piece != best) && (b.x + b.width <= bestBox.x) && (bestBox.x - (b.x + b.width)
-                    <= maxGap) && (b.height >= minHeight) && (b.y < bestBox.y + bestBox.height)
+                    <= maxGap) && (b.height >= minHeight) && (b.height <= maxHeight)
+                    && (b.width <= maxWidth) && (b.y < bestBox.y + bestBox.height)
                     && (b.y + b.height > bestBox.y)) {
                 parts.add(piece);
             }
@@ -1461,25 +1453,28 @@ public class OctaveShiftInter
         return sheet.getGlyphIndex().registerOriginal(value);
     }
 
-    //----------------//
-    // bestValuePiece //
-    //----------------//
+    //------------//
+    // valueDigit //
+    //------------//
     /**
-     * Select the tall piece of ink nearest left of a dotted line start, across its ordinate.
+     * Select the tall piece of ink nearest left of a dotted line start, across its ordinate,
+     * past the letters of a suffix if any.
      *
      * @param pieces    the candidate pieces
      * @param start     the line start
      * @param interline the staff interline
+     * @param letters   (output) the suffix letters found, if any
      * @return the selected piece, or null
      */
-    private static Glyph bestValuePiece (List<Glyph> pieces,
-                                         Point start,
-                                         int interline)
+    private static Glyph valueDigit (List<Glyph> pieces,
+                                     Point start,
+                                     int interline,
+                                     List<Glyph> letters)
     {
         final double minHeight = constants.minDottedValueHeight.getValue() * interline;
         final double maxHeight = constants.maxDottedValueHeight.getValue() * interline;
         final double maxWidth = constants.maxDottedValueWidth.getValue() * interline;
-        final List<Glyph> letters = new ArrayList<>();
+        letters.clear();
         Glyph best = rightmostPiece(
                 pieces,
                 start.y,
@@ -1519,6 +1514,21 @@ public class OctaveShiftInter
                 return null;
             }
 
+            best = rightmostPiece(
+                    pieces,
+                    start.y,
+                    anchor,
+                    interline,
+                    minHeight,
+                    maxHeight,
+                    maxWidth,
+                    interline);
+
+            if (best == null) {
+                return null;
+            }
+        }
+
         return best;
     }
 
@@ -1537,26 +1547,6 @@ public class OctaveShiftInter
     {
         final ByteProcessor copy = (ByteProcessor) img.duplicate();
         final int w = img.getWidth();
-            best = rightmostPiece(
-                    pieces,
-                    start.y,
-                    anchor,
-                    interline,
-                    minHeight,
-                    maxHeight,
-                    maxWidth,
-                    interline);
-
-            if (best == null) {
-                return null;
-            }
-        }
-
-        // A value of two digits
-        final List<Glyph> parts = new ArrayList<>(List.of(best));
-        parts.addAll(letters);
-        final Rectangle bestBox = best.getBounds();
-        final int maxGap = (int) Math.ceil(constants.maxDigitGap.getValue() * interline);
 
         for (int y = 0; y < img.getHeight(); y++) {
             int x = 0;
@@ -1580,11 +1570,6 @@ public class OctaveShiftInter
                 }
 
                 x = end;
-            if ((piece != best) && (b.x + b.width <= bestBox.x) && (bestBox.x - (b.x + b.width)
-                    <= maxGap) && (b.height >= minHeight) && (b.height <= maxHeight)
-                    && (b.width <= maxWidth) && (b.y < bestBox.y + bestBox.height)
-                    && (b.y + b.height > bestBox.y)) {
-                parts.add(piece);
             }
         }
 
