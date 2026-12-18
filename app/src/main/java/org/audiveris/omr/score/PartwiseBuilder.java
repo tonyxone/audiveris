@@ -1636,6 +1636,10 @@ public class PartwiseBuilder
      * Tell whether a small chord is beamed with other small chords only, each on a stem: such a
      * group of graces (a run into the next chord, Mozart's Rondo alla Turca bar 26 on a scan) is
      * no noise, though no slur or stem links it to a standard chord.
+     * <p>
+     * A standard chord of poor heads only does not break the group: on a scan, a small head
+     * merged with the accidental that touches it may be read as a poor void head (Chopin's
+     * Ballade 1 bar 33, a run of 18 small notes).
      */
     private static boolean isBeamedGrace (SmallChordInter small)
     {
@@ -1645,10 +1649,36 @@ public class PartwiseBuilder
             return false;
         }
 
-        final List<AbstractChordInter> chords = group.getChords();
+        int smallCount = 0;
 
-        return (chords.size() >= 2) && chords.stream().allMatch(
-                c -> (c instanceof SmallChordInter) && (c.getStem() != null));
+        for (AbstractChordInter chord : group.getChords()) {
+            if (chord.getStem() == null) {
+                return false;
+            }
+
+            if (chord instanceof SmallChordInter) {
+                smallCount++;
+            } else if (!isPoor(chord)) {
+                return false;
+            }
+        }
+
+        return smallCount >= 2;
+    }
+
+    //--------//
+    // isPoor //
+    //--------//
+    /**
+     * Tell whether all heads of a chord are poor.
+     */
+    private static boolean isPoor (AbstractChordInter chord)
+    {
+        final List<? extends Inter> notes = chord.getNotes();
+        final double maxGrade = constants.maxPoorHeadGrade.getValue();
+
+        return !notes.isEmpty() && notes.stream().allMatch(
+                n -> (n instanceof HeadInter) && (n.getGrade() < maxGrade));
     }
 
     //---------//
@@ -4201,6 +4231,10 @@ public class PartwiseBuilder
         private final Constant.Boolean exportOrphanGraces = new Constant.Boolean(
                 false,
                 "Should small chords linked to no standard chord (cadenza) be exported as graces?");
+
+        private final Constant.Ratio maxPoorHeadGrade = new Constant.Ratio(
+                0.3,
+                "Maximum grade for a poor head, which does not break a beamed group of graces");
 
         private final Constant.Integer pageHorizontalMargin = new Constant.Integer(
                 "tenths",
