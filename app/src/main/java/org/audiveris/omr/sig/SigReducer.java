@@ -1555,10 +1555,12 @@ public class SigReducer
         // A clef recognized on the pixels of a stemless head: an F clef's round top fits a
         // whole-head template, and a head admitted there only thanks to its stem-less boost
         // would otherwise win and take the clef change away. A real whole head never lies
-        // within a clef, so the head gives way.
-        if ((left instanceof ClefInter) && isStemLessHead(right)) {
+        // within a clef, so the head gives way. A chord of several such heads is real, and a
+        // clef read on its pixels is the false one (Museum Master pieces sheet 13: a three-note
+        // whole chord and the sharp beside it read as a treble clef).
+        if ((left instanceof ClefInter) && isLoneStemLessHead(right)) {
             right.decrease(1.0);
-        } else if ((right instanceof ClefInter) && isStemLessHead(left)) {
+        } else if ((right instanceof ClefInter) && isLoneStemLessHead(left)) {
             left.decrease(1.0);
         }
 
@@ -1683,12 +1685,18 @@ public class SigReducer
         return !heads.isEmpty() && heads.stream().allMatch(h -> isClefPiece(h, clef));
     }
 
-    //----------------//
-    // isStemLessHead //
-    //----------------//
-    private static boolean isStemLessHead (Inter inter)
+    //--------------------//
+    // isLoneStemLessHead //
+    //--------------------//
+    private static boolean isLoneStemLessHead (Inter inter)
     {
-        return (inter instanceof HeadInter) && ShapeSet.StemLessHeads.contains(inter.getShape());
+        if (!(inter instanceof HeadInter head) || !ShapeSet.StemLessHeads.contains(head.getShape())) {
+            return false;
+        }
+
+        final HeadChordInter chord = head.getChord();
+
+        return (chord == null) || (chord.getNotes().size() <= 1);
     }
 
     //---------------------//
