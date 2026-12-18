@@ -1963,6 +1963,9 @@ public class BarsRetriever
         watch.start("purgePartialColumns");
         purgePartialColumns(); // Purge partial columns after start
 
+        watch.start("purgeWeakUnconnectedColumns");
+        purgeWeakUnconnectedColumns(); // Purge weak columns where staves are otherwise connected
+
         watch.start("purgeTooLeft");
         purgeTooLeft(); // Purge any peak located too far on left of start peak
 
@@ -2337,6 +2340,123 @@ public class BarsRetriever
         }
     }
 
+    //-----------------------------//
+    // purgeWeakUnconnectedColumns //
+    //-----------------------------//
+    /**
+     * In a system whose barlines connect two staves, discard any later column whose peaks are
+     * not connected between these staves and are all weak.
+     * <p>
+     * Strokes standing in two staves at the same abscissa, such as the strokes of accidentals
+     * stacked in a chord of each hand, make aligned peaks that cover the staff height. They have
+     * no ink between the staves, and their grade is poor. A real barline left unconnected, a
+     * dotted one or one broken by text, still has a good grade (Brahms's Intermezzo op. 118
+     * no. 2 on a scan, bar 60: the strokes of two stacked sharps in each staff taken as a
+     * barline that splits the bar in two).
+     */
+    private void purgeWeakUnconnectedColumns ()
+    {
+        for (SystemInfo system : sheet.getSystems()) {
+            if (!system.isMultiStaff()) {
+                continue;
+            }
+
+            final List<BarColumn> columns = columnMap.get(system);
+            final int iStart = getStartColumnIndex(columns); // Start column (or -1)
+            final int pairs = system.getStaves().size() - 1;
+            final boolean[] joined = new boolean[pairs];
+
+            for (int i = iStart + 1; i < columns.size(); i++) {
+                for (int p = 0; p < pairs; p++) {
+                    joined[p] |= isConnected(columns.get(i), p);
+                }
+            }
+
+            for (int i = iStart + 1; i < columns.size(); i++) {
+                final BarColumn column = columns.get(i);
+
+                if (isWeakUnconnected(column, joined)) {
+                    logger.debug("Deleting weak unconnected {}", column);
+
+                    for (StaffPeak peak : column.getPeaks()) {
+                        if (peak != null) {
+                            if (peak.isVip()) {
+                                logger.info("VIP part of weak unconnected column {}", peak);
+                            }
+
+                            projectorOf(peak.getStaff()).removePeak(peak);
+                        }
+                    }
+
+                    columns.remove(i--);
+                }
+            }
+        }
+    }
+
+    //-------------//
+    // isConnected //
+    //-------------//
+    /**
+     * Report whether the column peaks in staves of index p and p + 1 are connected.
+     *
+     * @param column the column to check
+     * @param p      index of upper staff in system
+     * @return true if connected
+     */
+    private boolean isConnected (BarColumn column,
+                                 int p)
+    {
+        final StaffPeak[] peaks = column.getPeaks();
+        final StaffPeak top = peaks[p];
+        final StaffPeak bottom = peaks[p + 1];
+
+        if ((top == null) || (bottom == null)) {
+            return false;
+        }
+
+        for (BarAlignment align : peakGraph.getAllEdges(top, bottom)) {
+            if (align instanceof BarConnection) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    //-------------------//
+    // isWeakUnconnected //
+    //-------------------//
+    /**
+     * Report whether the column is unconnected between two staves connected elsewhere,
+     * with weak peaks in both.
+     *
+     * @param column the column to check
+     * @param joined for each pair of staves, whether some other column connects them
+     * @return true if so
+     */
+    private boolean isWeakUnconnected (BarColumn column,
+                                       boolean[] joined)
+    {
+        final StaffPeak[] peaks = column.getPeaks();
+        final double maxGrade = constants.maxUnconnectedBarGrade.getValue();
+
+        for (int p = 0; p < joined.length; p++) {
+            if (joined[p] && !isConnected(column, p)) {
+                final StaffPeak top = peaks[p];
+                final StaffPeak bottom = peaks[p + 1];
+
+                if ((top != null) && (bottom != null)
+                        && (top.getImpacts().getGrade() < maxGrade)
+                        && (bottom.getImpacts().getGrade() < maxGrade)) {
+                    return true;
+                }
+            }
+        }
+
+        return false;
+    }
+
     //--------------//
     // purgeTooLeft //
     //--------------//
@@ -2616,6 +2736,10 @@ public class BarsRetriever
         private final Scale.Fraction minMeasureWidth = new Scale.Fraction(
                 2.0,
                 "Minimum width for a measure");
+
+        private final Constant.Ratio maxUnconnectedBarGrade = new Constant.Ratio(
+                0.6,
+                "Maximum grade of bar peaks unconnected between staves connected elsewhere");
 
         private final Scale.Fraction maxColumnDx = new Scale.Fraction(
                 0.75,
