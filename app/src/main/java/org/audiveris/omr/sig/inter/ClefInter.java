@@ -21,6 +21,8 @@
 // </editor-fold>
 package org.audiveris.omr.sig.inter;
 
+import org.audiveris.omr.constant.Constant;
+import org.audiveris.omr.constant.ConstantSet;
 import org.audiveris.omr.glyph.Glyph;
 import org.audiveris.omr.glyph.Shape;
 import org.audiveris.omr.math.GeoUtil;
@@ -71,6 +73,8 @@ public class ClefInter
         extends AbstractPitchedInter
 {
     //~ Static fields/initializers -----------------------------------------------------------------
+
+    private static final Constants constants = new Constants();
 
     private static final Logger logger = LoggerFactory.getLogger(ClefInter.class);
 
@@ -738,7 +742,43 @@ public class ClefInter
         }
     }
 
+    //-------------//
+    // isOversized //
+    //-------------//
+    /**
+     * Tell whether this clef, read by the classifier, is much taller than its symbol: other
+     * signs stuck together were read as a clef, as the stacked naturals of a key change.
+     * <p>
+     * A clef of standard size is at most as tall as its symbol. A small clef is not checked:
+     * its symbol is drawn smaller than the printed ones.
+     *
+     * @param staff the related staff
+     * @return true if too tall
+     */
+    public boolean isOversized (Staff staff)
+    {
+        if ((glyph == null) || ((shape != Shape.G_CLEF) && (shape != Shape.F_CLEF)
+                && (shape != Shape.C_CLEF))) {
+            return false;
+        }
+
+        final Rectangle symbol = getSymbolBounds(staff.getSpecificInterline());
+
+        return glyph.getHeight() > constants.maxHeightRatio.getValue() * symbol.height;
+    }
+
     //~ Inner Classes ------------------------------------------------------------------------------
+
+    //-----------//
+    // Constants //
+    //-----------//
+    private static class Constants
+            extends ConstantSet
+    {
+        private final Constant.Ratio maxHeightRatio = new Constant.Ratio(
+                1.1,
+                "Maximum height of a clef read by the classifier, as ratio of its symbol height");
+    }
 
     //----------//
     // ClefKind //

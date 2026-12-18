@@ -49,6 +49,7 @@ import java.awt.Point;
 import java.awt.Rectangle;
 import java.awt.geom.Point2D;
 import java.awt.geom.Rectangle2D;
+import java.util.ArrayList;
 import java.util.Collection;
 import java.util.Collections;
 import java.util.LinkedHashSet;
@@ -464,6 +465,52 @@ public class AlterInter
         return searchObsoletelinks(links, AlterHeadRelation.class);
     }
 
+    //-------------------//
+    // removeHeadsInside //
+    //-------------------//
+    /**
+     * Remove the weak void heads that this natural sign overlaps.
+     * <p>
+     * The box between the two strokes of a natural looks like a void head, and the stroke of a
+     * natural just right of it like its stem. Such a head comes out when nothing else claims
+     * these pixels, as the naturals of a key change at the end of a system.
+     * A real head never lies under its accidental, which stands left of the whole chord.
+     *
+     * @param systemHeads ordered collection of heads in system, updated
+     * @return true if any head was removed
+     */
+    public boolean removeHeadsInside (List<Inter> systemHeads)
+    {
+        if ((shape != Shape.NATURAL) || (staff == null)) {
+            return false;
+        }
+
+        boolean removed = false;
+
+        final Rectangle box = getBounds();
+        final int minOverlap = (int) Math.ceil(
+                constants.minHeadOverlap.getValue() * staff.getSpecificInterline());
+
+        for (Inter head : new ArrayList<>(systemHeads)) {
+            if ((head.getShape() != Shape.NOTEHEAD_VOID) || (head.getGrade() >= constants
+                    .maxInsideHeadGrade.getValue())) {
+                continue;
+            }
+
+            final Rectangle common = box.intersection(head.getBounds());
+
+            if (!common.isEmpty() && (common.width >= minOverlap) && (common.height >= head
+                    .getBounds().height / 2)) {
+                logger.debug("{} removing {} inside", this, head);
+                head.remove();
+                systemHeads.remove(head);
+                removed = true;
+            }
+        }
+
+        return removed;
+    }
+
     //----------//
     // setLinks //
     //----------//
@@ -653,6 +700,14 @@ public class AlterInter
         private final Scale.Fraction maxColumnGap = new Scale.Fraction(
                 0.5,
                 "Maximum horizontal gap between two columns of accidentals of a chord");
+
+        private final Scale.Fraction minHeadOverlap = new Scale.Fraction(
+                0.15,
+                "Minimum width of a void head under a natural sign, to be removed");
+
+        private final Constant.Ratio maxInsideHeadGrade = new Constant.Ratio(
+                0.35,
+                "Maximum grade of a void head under a natural sign, to be removed");
     }
 
     //-------//

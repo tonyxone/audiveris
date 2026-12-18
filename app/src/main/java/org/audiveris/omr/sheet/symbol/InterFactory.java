@@ -309,8 +309,17 @@ public class InterFactory
             case F_CLEF_8VA:
             case F_CLEF_8VB:
             case C_CLEF:
-            case PERCUSSION_CLEF:
-                return ClefInter.createValid(glyph, shape, grade, closestStaff); // Staff is OK
+            case PERCUSSION_CLEF: {
+                final ClefInter clef = ClefInter.createValid(glyph, shape, grade, closestStaff);
+
+                if ((clef != null) && clef.isOversized(closestStaff)) {
+                    logger.debug("Too tall {}", clef);
+
+                    return null;
+                }
+
+                return clef; // Staff is OK
+            }
 
             // Key signatures
             case KEY_FLAT_7:
@@ -409,6 +418,13 @@ public class InterFactory
                 AlterInter alter = AlterInter.create(glyph, shape, grade, closestStaff);
 
                 sig.addVertex(alter);
+                if (alter.removeHeadsInside(systemHeads)) {
+                    // Their chords may have gone with them
+                    systemChords.removeIf(Inter::isRemoved);
+                    systemHeadChords.removeIf(Inter::isRemoved);
+                    systemNotes = null;
+                }
+
                 alter.setLinks(systemHeads);
 
                 return alter;
