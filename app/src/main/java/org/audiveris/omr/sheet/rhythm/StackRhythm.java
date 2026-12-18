@@ -956,6 +956,10 @@ public class StackRhythm
      * A head shared by a beamed eighth and a dotted quarter of another voice has one dot,
      * which the beam group does not always tell the owner of, as in the Moderato of Chopin's
      * first Ballade: given to the eighth, it makes the bar an eighth's half too long.
+     * <p>
+     * A dot the beam group places is kept: in the last movement of Beethoven's Moonlight
+     * sonata, four 32nds sharing their heads with longer flagged notes make an eighth only
+     * without the dot, and a bar read wrong elsewhere could fit with the dot on a 32nd.
      *
      * @param ok the current status
      * @return the new status
@@ -983,7 +987,9 @@ public class StackRhythm
                     if ((note instanceof HeadInter head) && (head.getMirror() instanceof HeadInter
                             mirror) && (mirror.getChord() != null) && (head
                                     .getFirstAugmentationDot() != null) && (mirror
-                                            .getFirstAugmentationDot() == null)) {
+                                            .getFirstAugmentationDot() == null)
+                            && (AugmentationDotInter.dottedByBeamGroup(head, mirror) != head)) {
+                        // The beam group of the shorter chord, when it tells, is trusted
                         pairs.add(new HeadInter[] { head, mirror });
                     }
                 }
