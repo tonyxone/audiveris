@@ -410,8 +410,7 @@ public class SigReducer
      */
     private boolean isThin (AbstractBeamInter beam)
     {
-        return beam.getHeight() < (scale.getBeamThickness() * constants.maxThinBeamRatio
-                .getValue());
+        return BeamLinker.isCueThick(beam, scale);
     }
 
     //---------------------//
