@@ -286,8 +286,10 @@ public class BlackHeadSizer
      * quorum.
      * <p>
      * On a scan, a page with only a few grace notes (Brahms waltz op. 39 no. 10, Mozart's
-     * Sonata facile) shows only a few such spots, hence a low quorum. Small heads read on such a
-     * page where there are none give way to standard heads in NoteHeadsBuilder.
+     * Sonata facile) shows only a few such spots, hence a low quorum. A single spot is enough:
+     * a flagged grace note read as a standard eighth shifts the rest of its bar (Tchaikovsky's
+     * Dumka, whose page with bars 101 and 102 has two). Small heads read on such a page where
+     * there are none give way to standard heads in NoteHeadsBuilder.
      *
      * @param spots the black spots of the sheet
      */
@@ -464,7 +466,7 @@ public class BlackHeadSizer
 
         private final Constant.Integer scanSmallHeadsQuorum = new Constant.Integer(
                 "glyphs",
-                3,
+                1,
                 "Minimum count of small black head spots to enable small heads on a scan");
     }
 
