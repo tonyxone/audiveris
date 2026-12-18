@@ -274,6 +274,17 @@ public abstract class AbstractChordInter
      */
     public void countDots ()
     {
+        countDots(true);
+    }
+
+    /**
+     * Count the number of augmentation dots for this chord.
+     *
+     * @param purge true to delete the dots of the heads that disagree with a chord read with
+     *              no dot, false to keep them, as when the dots are only being tried
+     */
+    public void countDots (boolean purge)
+    {
         final List<Inter> notes = getMembers();
 
         if (notes.isEmpty()) {
@@ -296,7 +307,7 @@ public abstract class AbstractChordInter
             if (std != 0) {
                 logger.debug("Inconsistent dots in {}, assumed {}", this, dotsNumber);
 
-                if (dotsNumber == 0) {
+                if (purge && (dotsNumber == 0)) {
                     // Delete the discarded augmentation relations
                     for (Inter note : notes) {
                         int count = ((AbstractNoteInter) note).getDotCount();
@@ -501,6 +512,19 @@ public abstract class AbstractChordInter
     public int getDotsNumber ()
     {
         return dotsNumber;
+    }
+
+    //---------------//
+    // setDotsNumber //
+    //---------------//
+    /**
+     * Set back the number of augmentation dots counted for this chord.
+     *
+     * @param dotsNumber the number of dots
+     */
+    public void setDotsNumber (int dotsNumber)
+    {
+        this.dotsNumber = dotsNumber;
     }
 
     //-------------//
