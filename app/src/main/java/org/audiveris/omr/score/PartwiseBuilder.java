@@ -1571,7 +1571,7 @@ public class PartwiseBuilder
 
         for (HeadChordInter chord : measure.getHeadChords()) {
             if ((chord instanceof SmallChordInter small) && (small.getVoice() == null)
-                    && !linked.contains(small) && (all || isDrawn(small))) {
+                    && !linked.contains(small) && (all || isDrawn(small) || isBeamedGrace(small))) {
                 orphans.add(small);
             }
         }
@@ -1627,6 +1627,28 @@ public class PartwiseBuilder
         }
 
         return false;
+    }
+
+    //---------------//
+    // isBeamedGrace //
+    //---------------//
+    /**
+     * Tell whether a small chord is beamed with other small chords only, each on a stem: such a
+     * group of graces (a run into the next chord, Mozart's Rondo alla Turca bar 26 on a scan) is
+     * no noise, though no slur or stem links it to a standard chord.
+     */
+    private static boolean isBeamedGrace (SmallChordInter small)
+    {
+        final BeamGroupInter group = small.getBeamGroup();
+
+        if (group == null) {
+            return false;
+        }
+
+        final List<AbstractChordInter> chords = group.getChords();
+
+        return (chords.size() >= 2) && chords.stream().allMatch(
+                c -> (c instanceof SmallChordInter) && (c.getStem() != null));
     }
 
     //---------//
