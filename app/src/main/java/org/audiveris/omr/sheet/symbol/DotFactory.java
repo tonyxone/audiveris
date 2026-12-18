@@ -701,10 +701,73 @@ public class DotFactory
                 interFactory.getSystemHeadChords(),
                 system,
                 profile);
-        links.addAll(aug.sharedHeadLinks(headLink, system));
-        links.addAll(aug.lookupRestLinks(interFactory.getSystemRests(), system, profile));
+
+        if ((headLink != null) && !isStaccatoOverHead(aug, headLink.partner)) {
+            links.addAll(aug.sharedHeadLinks(headLink, system));
+        }
+
+        for (Link link : aug.lookupRestLinks(interFactory.getSystemRests(), system, profile)) {
+            if (!isStaccatoOverHead(aug, link.partner)) {
+                links.add(link);
+            }
+        }
 
         return links;
+    }
+
+    //--------------------//
+    // isStaccatoOverHead //
+    //--------------------//
+    /**
+     * Tell whether a dot, far right of the note or rest it would augment, lies right over or
+     * under another head: it is a staccato of that head, not an augmentation dot.
+     * <p>
+     * A vector PDF tells the drawn symbol apart, a scan does not: Debussy's second Arabesque bar 3
+     * on a scan read the staccato on a beamed eighth as a dot of the sixteenth before it.
+     *
+     * @param aug  the candidate augmentation dot
+     * @param target the head or rest the dot would augment
+     * @return true if so
+     */
+    private boolean isStaccatoOverHead (AugmentationDotInter aug,
+                                        Inter target)
+    {
+        if (VectorChecker.isDrawn(system.getSheet(), aug)) {
+            return false; // The PDF draws an augmentation dot there
+        }
+
+        final Rectangle box = aug.getBounds();
+        final Rectangle hb = target.getBounds();
+        final double interline = system.getSheet().getScale().getInterline();
+
+        if ((box.x - (hb.x + hb.width)) <= (constants.maxDotGapOverHead.getValue() * interline)) {
+            return false;
+        }
+
+        final double cx = box.getCenterX();
+        final double maxDy = constants.maxStaccatoDyToHead.getValue() * interline;
+
+        for (Inter inter : interFactory.getSystemHeads()) {
+            if ((inter == target) || inter.isRemoved()) {
+                continue;
+            }
+
+            final Rectangle ob = inter.getBounds();
+
+            if ((cx >= ob.x) && (cx <= (ob.x + ob.width))) {
+                final int dy = Math.max(ob.y - (box.y + box.height), box.y - (ob.y + ob.height));
+
+                if (dy <= maxDy) {
+                    if (aug.isVip()) {
+                        logger.info("VIP {} is a staccato over {}", aug, inter);
+                    }
+
+                    return true;
+                }
+            }
+        }
+
+        return false;
     }
 
     //------------------//
@@ -757,6 +820,14 @@ public class DotFactory
         private final Constant.Ratio maxClearDotRatio = new Constant.Ratio(
                 1.25,
                 "Maximum ratio between sides of a dot beyond the end of a ledger");
+
+        private final Constant.Ratio maxDotGapOverHead = new Constant.Ratio(
+                0.7,
+                "Maximum gap (in interline) from head to its augmentation dot over another head");
+
+        private final Constant.Ratio maxStaccatoDyToHead = new Constant.Ratio(
+                1.0,
+                "Maximum vertical gap (in interline) from a staccato to the head it stands on");
     }
 
     //-----//
