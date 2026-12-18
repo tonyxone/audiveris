@@ -1161,6 +1161,28 @@ public class NoteHeadsBuilder
         return removed.size();
     }
 
+    //------------//
+    // isMostlyIn //
+    //------------//
+    /**
+     * Tell whether a head box lies mostly within a beam area.
+     *
+     * @param headBox  the head bounds
+     * @param beamArea the beam area
+     * @return true if the beam covers most of the head box
+     */
+    private static boolean isMostlyIn (Rectangle headBox,
+                                       Area beamArea)
+    {
+        final Area common = new Area(headBox);
+        common.intersect(beamArea);
+
+        final Rectangle box = common.getBounds();
+
+        return (box.width * box.height) > (constants.minHeadInBeamRatio.getValue() * headBox.width
+                * headBox.height);
+    }
+
     //-----------------//
     // purgeSmallBeams //
     //-----------------//
@@ -1169,6 +1191,12 @@ public class NoteHeadsBuilder
      * purged.
      * <p>
      * Note that the areas of non-small beams were protected against creation of heads.
+     * <p>
+     * A small head lying mostly within a much wider standard beam does not purge it: it is no head
+     * taken for a beam, but a piece of the beam taken for a small head, as the thick end of a
+     * short beam in Debussy's first Arabesque (scan, bar 22), lost with the triplet it carries. A
+     * standard beam or hook hardly wider than a small head may be that head (Mozart's Alla Turca
+     * graces) and is still purged.
      */
     private void purgeSmallBeams ()
     {
@@ -1194,6 +1222,13 @@ public class NoteHeadsBuilder
                 final Rectangle headBox = iHead.getBounds();
 
                 if (beamArea.intersects(headBox)) {
+                    if (iHead.getShape().isSmallHead() && (iBeam.getShape() == Shape.BEAM
+                            || iBeam.getShape() == Shape.BEAM_HOOK) && (beamBox.width
+                                    > (constants.minBeamToHeadWidth.getValue() * headBox.width))
+                            && isMostlyIn(headBox, beamArea)) {
+                        continue;
+                    }
+
                     if (iHead.getGrade() > beamGrade) {
                         iBeam.remove();
                         itb.remove();
@@ -1357,6 +1392,14 @@ public class NoteHeadsBuilder
         private final Scale.Fraction minBeamWidth = new Scale.Fraction(
                 2.5,
                 "Minimum good beam width to exclude heads");
+
+        private final Constant.Ratio minBeamToHeadWidth = new Constant.Ratio(
+                2.0,
+                "Minimum ratio of standard beam width to small head width to keep the beam");
+
+        private final Constant.Ratio minHeadInBeamRatio = new Constant.Ratio(
+                0.75,
+                "Minimum part of a small head box within a standard beam to keep the beam");
 
         private final Scale.Fraction barVerticalMargin = new Scale.Fraction(
                 2.0,
