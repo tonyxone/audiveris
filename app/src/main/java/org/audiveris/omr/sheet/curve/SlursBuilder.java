@@ -32,6 +32,7 @@ import org.audiveris.omr.sheet.SystemInfo;
 import org.audiveris.omr.sheet.SystemManager;
 import static org.audiveris.omr.sheet.curve.ArcShape.STAFF_ARC;
 import org.audiveris.omr.sheet.grid.LineInfo;
+import org.audiveris.omr.sheet.vector.VectorSymbols;
 import org.audiveris.omr.sig.GradeImpacts;
 import org.audiveris.omr.sig.SIGraph;
 import org.audiveris.omr.sig.inter.HeadChordInter;
@@ -236,6 +237,9 @@ public class SlursBuilder
             // Handle tie collisions on same chord, although ties are not fully known
             // (because alterations & clefs have not been handled yet)
             handleTieCollisions();
+
+            // On a scan, a weak and flat slur is a staff line piece, often run into a symbol
+            purgeFlatSlurs();
 
             logger.info("Slurs: {}", pageSlurs.size());
             logger.debug("Slur maxClumpSize: {}", maxClumpSize);
@@ -940,6 +944,41 @@ public class SlursBuilder
         }
     }
 
+    //----------------//
+    // purgeFlatSlurs //
+    //----------------//
+    /**
+     * On a scan, remove the weak slurs that are long and flat.
+     * <p>
+     * Such a "slur" is mostly a thick piece of staff line. Erased before symbols are read, it
+     * cuts into the rest, flag or accidental it runs into, which is then lost.
+     * A PDF draws its slurs, so this is not done on a vector page.
+     */
+    private void purgeFlatSlurs ()
+    {
+        if (!VectorSymbols.of(sheet).isEmpty()) {
+            return;
+        }
+
+        final Scale scale = sheet.getScale();
+        final int maxHeight = scale.toPixels(constants.maxFlatSlurHeight);
+        final int minWidth = scale.toPixels(constants.minFlatSlurWidth);
+        final double maxGrade = constants.maxFlatSlurGrade.getValue();
+
+        for (SystemInfo system : sheet.getSystems()) {
+            for (Inter inter : system.getSig().inters(SlurInter.class)) {
+                final Rectangle box = inter.getBounds();
+
+                if ((box.height < maxHeight) && (box.width > minWidth)
+                        && (inter.getGrade() < maxGrade)) {
+                    logger.debug("Flat weak {}", inter);
+                    pageSlurs.remove((SlurInter) inter);
+                    inter.remove();
+                }
+            }
+        }
+    }
+
     //----------//
     // register //
     //----------//
@@ -1157,6 +1196,18 @@ public class SlursBuilder
         private final Scale.Fraction minSlurHeightHigh = new Scale.Fraction(
                 1.0,
                 "High minimum height for a slur");
+
+        private final Scale.Fraction maxFlatSlurHeight = new Scale.Fraction(
+                0.5,
+                "Maximum height of a flat slur, purged on a scan when weak");
+
+        private final Scale.Fraction minFlatSlurWidth = new Scale.Fraction(
+                3.0,
+                "Minimum width of a flat slur, purged on a scan when weak");
+
+        private final Constant.Ratio maxFlatSlurGrade = new Constant.Ratio(
+                0.4,
+                "Maximum grade of a flat slur purged on a scan");
 
         private final Constant.Double maxArcAngleHigh = new Constant.Double(
                 "degree",
