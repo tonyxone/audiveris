@@ -1745,7 +1745,9 @@ public class SigReducer
         } else if ((right instanceof AlterInter rightAlter) && isAlterPiece(left, rightAlter)) {
         // A barline taken as a stem: the bit of an accidental just after it, or of a note
         // just before it, is read as a poor hollow head on the barline. A real head is not that
-        // poor, so the stem gives way. Otherwise it wins and the measure is lost.
+        // poor, so the stem gives way. Otherwise it wins and the measure is lost. So does the
+        // top of a dynamics mark right under it, read as a poor small head (Chopin's first
+        // Ballade on a scan, bar 251: the "f" of "fz" under the treble barline, as a .375 head).
         // A weak barline may itself be read along a chord stem: the stem stays.
         if (isGoodBarline(left) && isPoorHeadStem(right)) {
             right.decrease(1.0);
@@ -1935,6 +1937,9 @@ public class SigReducer
     //----------------//
     /**
      * Report whether the inter is a stem whose heads are all poor, by their own grade.
+     * <p>
+     * On a scan, a small head is poor below a higher grade: a real one is seldom graded below .5
+     * there. On a vector page, real small heads may grade low.
      *
      * @param inter the inter to check
      * @return true if so
@@ -1947,8 +1952,11 @@ public class SigReducer
 
         final Set<HeadInter> heads = stem.getHeads();
         final double maxGrade = constants.maxBarlineStemHeadGrade.getValue();
+        final double maxSmallGrade = VectorSymbols.of(stem.getSig().getSystem().getSheet())
+                .isEmpty() ? constants.maxBarlineStemSmallHeadGrade.getValue() : maxGrade;
 
-        return !heads.isEmpty() && heads.stream().allMatch(h -> h.getGrade() < maxGrade);
+        return !heads.isEmpty() && heads.stream().allMatch(
+                h -> h.getGrade() < (h.getShape().isSmallHead() ? maxSmallGrade : maxGrade));
     }
 
     //-------------//
@@ -3233,6 +3241,10 @@ public class SigReducer
         private final Constant.Ratio minBarlineGradeOverStem = new Constant.Ratio(
                 0.7,
                 "Minimum own grade of a barline that a stem of poor heads gives way to");
+
+        private final Constant.Ratio maxBarlineStemSmallHeadGrade = new Constant.Ratio(
+                0.5,
+                "Maximum own grade of all small heads of a stem that gives way to a barline, on a scan");
     }
 
     //------------------//
