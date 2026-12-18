@@ -506,6 +506,26 @@ public class DotFactory
         }
     }
 
+    //--------------------------//
+    // addAugmentationCandidate //
+    //--------------------------//
+    /**
+     * Record the provided dot-shaped glyph for the late augmentation checks only, with no
+     * instant check as a repeat dot or a staccato dot.
+     *
+     * @param eval         evaluation result
+     * @param glyph        underlying glyph
+     * @param closestStaff staff closest to the dot
+     */
+    public void addAugmentationCandidate (Evaluation eval,
+                                          Glyph glyph,
+                                          Staff closestStaff)
+    {
+        if (checkDistanceToConcreteLine(eval, glyph, closestStaff)) {
+            dots.add(new GlyphDot(eval, glyph));
+        }
+    }
+
     //------------------//
     // instantDotChecks //
     //------------------//
