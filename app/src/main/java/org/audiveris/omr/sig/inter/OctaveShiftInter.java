@@ -1416,28 +1416,21 @@ public class OctaveShiftInter
             buf.resetRoi();
         }
 
-        final List<Glyph> pieces = GlyphFactory.buildGlyphs(
+        final double minHeight = constants.minDottedValueHeight.getValue() * interline;
+        final double maxWidth = constants.maxDottedValueWidth.getValue() * interline;
+        List<Glyph> pieces = GlyphFactory.buildGlyphs(
                 new RunTableFactory(Orientation.VERTICAL).createTable(crop),
                 region.getLocation());
-        final double minHeight = constants.minDottedValueHeight.getValue() * interline;
-        final double maxHeight = constants.maxDottedValueHeight.getValue() * interline;
-        final double maxWidth = constants.maxDottedValueWidth.getValue() * interline;
-        Glyph best = null;
+        Glyph best = bestValuePiece(pieces, start, interline);
 
-        for (Glyph piece : pieces) {
-            final Rectangle b = piece.getBounds();
-            final int right = b.x + b.width;
-
-            if ((b.height < minHeight) || (b.height > maxHeight) || (b.width > maxWidth)
-                    || (b.y > start.y + (interline / 2)) || (b.y + b.height < start.y)
-                    || (right > start.x + (interline / 2)) || (right < start.x - (2
-                            * interline))) {
-                continue;
-            }
-
-            if ((best == null) || (right > (best.getLeft() + best.getWidth()))) {
-                best = piece;
-            }
+        if (best == null) {
+            // A slur may touch the value: its long rows are erased
+            pieces = GlyphFactory.buildGlyphs(
+                    new RunTableFactory(Orientation.VERTICAL).createTable(longRowsErased(
+                            crop,
+                            (int) Math.ceil(maxWidth))),
+                    region.getLocation());
+            best = bestValuePiece(pieces, start, interline);
         }
 
         if (best == null) {
@@ -1462,6 +1455,89 @@ public class OctaveShiftInter
         final Glyph value = (parts.size() == 1) ? best : GlyphFactory.buildGlyph(parts);
 
         return sheet.getGlyphIndex().registerOriginal(value);
+    }
+
+    //----------------//
+    // bestValuePiece //
+    //----------------//
+    /**
+     * Select the tall piece of ink nearest left of a dotted line start, across its ordinate.
+     *
+     * @param pieces    the candidate pieces
+     * @param start     the line start
+     * @param interline the staff interline
+     * @return the selected piece, or null
+     */
+    private static Glyph bestValuePiece (List<Glyph> pieces,
+                                         Point start,
+                                         int interline)
+    {
+        final double minHeight = constants.minDottedValueHeight.getValue() * interline;
+        final double maxHeight = constants.maxDottedValueHeight.getValue() * interline;
+        final double maxWidth = constants.maxDottedValueWidth.getValue() * interline;
+        Glyph best = null;
+
+        for (Glyph piece : pieces) {
+            final Rectangle b = piece.getBounds();
+            final int right = b.x + b.width;
+
+            if ((b.height < minHeight) || (b.height > maxHeight) || (b.width > maxWidth)
+                    || (b.y > start.y + (interline / 2)) || (b.y + b.height < start.y)
+                    || (right > start.x + (interline / 2)) || (right < start.x - (2
+                            * interline))) {
+                continue;
+            }
+
+            if ((best == null) || (right > (best.getLeft() + best.getWidth()))) {
+                best = piece;
+            }
+        }
+
+        return best;
+    }
+
+    //----------------//
+    // longRowsErased //
+    //----------------//
+    /**
+     * Copy an image without its horizontal runs longer than a value digit, as a slur.
+     *
+     * @param img    the binary image
+     * @param maxRun the maximum length of a run kept
+     * @return the image copy
+     */
+    private static ByteProcessor longRowsErased (ByteProcessor img,
+                                                 int maxRun)
+    {
+        final ByteProcessor copy = (ByteProcessor) img.duplicate();
+        final int w = img.getWidth();
+
+        for (int y = 0; y < img.getHeight(); y++) {
+            int x = 0;
+
+            while (x < w) {
+                if (img.get(x, y) != 0) {
+                    x++;
+                    continue;
+                }
+
+                int end = x;
+
+                while ((end < w) && (img.get(end, y) == 0)) {
+                    end++;
+                }
+
+                if ((end - x) > maxRun) {
+                    for (int i = x; i < end; i++) {
+                        copy.set(i, y, 255);
+                    }
+                }
+
+                x = end;
+            }
+        }
+
+        return copy;
     }
 
     //------------------//
