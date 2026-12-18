@@ -382,6 +382,10 @@ public abstract class TimeBuilder
                 4.0,
                 "Width of region of interest for time signature");
 
+        private final Scale.Fraction roiExtension = new Scale.Fraction(
+                1.0,
+                "Extension of region of interest when time signature runs past it");
+
         private final Scale.Fraction yMargin = new Scale.Fraction(
                 0.10,
                 "Vertical white margin on raw rectangle");
@@ -391,7 +395,7 @@ public abstract class TimeBuilder
                 "Minimum width for a time signature");
 
         private final Scale.Fraction maxTimeWidth = new Scale.Fraction(
-                2.0,
+                3.0,
                 "Maximum width for a time signature");
 
         private final Scale.Fraction maxHalvesDx = new Scale.Fraction(
@@ -445,6 +449,8 @@ public abstract class TimeBuilder
         //
         final int roiWidth;
 
+        final int roiExtension;
+
         final int maxFirstSpaceWidth;
 
         final int maxInnerSpace;
@@ -483,6 +489,7 @@ public abstract class TimeBuilder
                 // Use sheet large interline scale
                 final InterlineScale large = scale.getInterlineScale();
                 roiWidth = large.toPixels(constants.roiWidth);
+                roiExtension = large.toPixels(constants.roiExtension);
                 maxFirstSpaceWidth = large.toPixels(constants.maxFirstSpaceWidth);
                 maxInnerSpace = large.toPixels(constants.maxInnerSpace);
             }
