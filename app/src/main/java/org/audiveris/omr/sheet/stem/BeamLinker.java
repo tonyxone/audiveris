@@ -37,6 +37,9 @@ import org.audiveris.omr.math.GeoOrder;
 import org.audiveris.omr.math.GeoUtil;
 import org.audiveris.omr.math.LineUtil;
 import org.audiveris.omr.math.PointUtil;
+import static org.audiveris.omr.run.Orientation.VERTICAL;
+import org.audiveris.omr.run.RunTable;
+import org.audiveris.omr.run.RunTableFactory;
 import org.audiveris.omr.sheet.Profiles;
 import org.audiveris.omr.sheet.Scale;
 import org.audiveris.omr.sheet.Staff;
@@ -1082,6 +1085,9 @@ public class BeamLinker
             /** Head side for stopping stem expansion. */
             private final HorizontalSide stoppingHeadSide;
 
+            /** Head to cut the stem at, when a head of another beam group lies beyond. */
+            private CLinker cutLinker;
+
             /** Items sequence. */
             private StemBuilder sb;
 
@@ -1192,6 +1198,108 @@ public class BeamLinker
                 return new Area(lu);
             }
 
+            //--------------------//
+            // headsForOtherGroup //
+            //--------------------//
+            /**
+             * Tell whether the head corner on provided side, away from beam, targets a beam
+             * of another beam group in the head staff.
+             *
+             * @param head  the head met
+             * @param hSide the head side of stem
+             * @return true if so
+             */
+            private boolean headsForOtherGroup (HeadInter head,
+                                                HorizontalSide hSide)
+            {
+                final CLinker far = head.getLinker().getCornerLinker(hSide, vSide);
+
+                if (far == null) {
+                    return false;
+                }
+
+                final AbstractBeamInter target = far.getTargetBeam();
+
+                if ((target == null) || (target.getGroup() == null)
+                        || (target.getGroup() == beam.getGroup())) {
+                    return false;
+                }
+
+                // A beam in another staff (the part's other staff) does not count
+                return system.getClosestStaff(target.getCenter2D()) == head.getStaff();
+            }
+
+            //---------//
+            // cutStem //
+            //---------//
+            /**
+             * Cut the stem at the far edge of the stopping head, and forget the heads beyond.
+             *
+             * @param stem        the stem built from beam
+             * @param stopper     the linker of the head to end the stem at
+             * @param relations   (updated) head relations, from beam on
+             * @param stemProfile profile level for stem building
+             * @return the cut stem, or null
+             */
+            private StemInter cutStem (StemInter stem,
+                                       CLinker stopper,
+                                       Map<StemLinker, Relation> relations,
+                                       int stemProfile)
+            {
+                final Glyph glyph = stem.getGlyph();
+
+                if (glyph == null) {
+                    return null;
+                }
+
+                final Rectangle headBox = stopper.getHead().getBounds();
+                final int gTop = glyph.getTop();
+                final int gBottom = gTop + glyph.getHeight() - 1;
+                final int yTop = (yDir > 0) ? gTop : Math.max(gTop, headBox.y);
+                final int yBottom = (yDir > 0) ? Math.min(gBottom, headBox.y + headBox.height - 1)
+                        : gBottom;
+
+                if (yBottom <= yTop) {
+                    return null;
+                }
+
+                final Rectangle roi = new Rectangle(
+                        0,
+                        yTop - gTop,
+                        glyph.getWidth(),
+                        yBottom - yTop + 1);
+                final Point offset = new Point();
+                final RunTable table = new RunTableFactory(VERTICAL).createTable(
+                        glyph.getRunTable().getBuffer(),
+                        roi).trim(offset);
+
+                if (table.getSize() == 0) {
+                    return null;
+                }
+
+                final Glyph cut = new Glyph(
+                        glyph.getLeft() + offset.x,
+                        gTop + roi.y + offset.y,
+                        table);
+
+                // Heads beyond the stopping head are left to their own stem
+                boolean beyond = false;
+
+                for (Iterator<StemLinker> it = relations.keySet().iterator(); it.hasNext();) {
+                    final StemLinker linker = it.next();
+
+                    if (beyond) {
+                        it.remove();
+                    } else if (linker == stopper) {
+                        beyond = true;
+                    }
+                }
+
+                logger.debug("{} cut at {}", this, stopper);
+
+                return sb.createStem(Collections.singleton(cut), stemProfile);
+            }
+
             //--------//
             // expand //
             //--------//
@@ -1219,6 +1327,8 @@ public class BeamLinker
                 if (beam.isVip()) {
                     logger.info("VIP {} expand {}", this, sb);
                 }
+
+                cutLinker = null;
 
                 final Scale scale = system.getSheet().getScale();
                 final int maxIndex = sb.maxIndex();
@@ -1280,6 +1390,21 @@ public class BeamLinker
                         if (hsRel == null) {
                             logger.debug("No relation for {} from {}", cl, this);
                             continue;
+                        }
+
+                        // Beyond our end head, a head on the other stem side that heads for
+                        // another beam group (the lower head of a second whose upper head
+                        // stems up, both stems in one line) is not ours: end at our head
+                        if ((stoppingHeadItem != null) && (hsRel.getHeadSide() != stoppingHeadSide)
+                                && headsForOtherGroup(clHead, hsRel.getHeadSide())) {
+                            logger.debug(
+                                    "{} stopped before head#{} of other beam group",
+                                    this,
+                                    clHead.getId());
+                            cutLinker = (CLinker) ((LinkerItem) stoppingHeadItem).linker;
+                            glyphs.clear();
+                            glyphs.addAll(stoppingGlyphs);
+                            return sb.indexOf(stoppingHeadItem);
                         }
 
                         relations.put(cl, hsRel);
@@ -1714,6 +1839,15 @@ public class BeamLinker
 
                 if (stem == null) {
                     return false;
+                }
+
+                // Stem cut at its end head, before a head of another beam group?
+                if (cutLinker != null) {
+                    stem = cutStem(stem, cutLinker, relations, stemProfile);
+
+                    if (stem == null) {
+                        return false;
+                    }
                 }
 
                 // Check to reuse stem (rare case of a stem with 2 beam groups)
