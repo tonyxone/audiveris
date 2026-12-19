@@ -426,11 +426,14 @@ public class SigReducer
      * a small head is also matched, more poorly, as a standard head, which must not make the beam
      * defeat the small heads (the cadenza of Chopin's Nocturne op. 9 no. 2 on a scan).
      * Nor does a very weak standard head on a stem that bears a better small head: a ghost read
-     * along a grace stem (the grace arpeggios of Mozart's Rondo alla Turca on a scan).
+     * along a grace stem (the grace arpeggios of Mozart's Rondo alla Turca on a scan), even on a
+     * stem of its own.
      */
     private boolean bearsOnlySmallHeads (AbstractBeamInter beam)
     {
         boolean any = false;
+        final List<List<Inter>> stemHeads = new ArrayList<>();
+        final List<Inter> beamHeads = new ArrayList<>();
 
         for (StemInter stem : beam.getStems()) {
             final List<Inter> heads = new ArrayList<>();
@@ -439,8 +442,17 @@ public class SigReducer
                 heads.add(sig.getOppositeInter(stem, rel));
             }
 
+            stemHeads.add(heads);
+            beamHeads.addAll(heads);
+        }
+
+        for (List<Inter> heads : stemHeads) {
             for (Inter head : heads) {
-                if (!head.getShape().isSmallHead() && !hasBetterSmallTwin(head, heads)) {
+                // A very weak standard head gives way to a better small head of the group even
+                // on a stem of its own: a second stem read along a grace stem may bear only that
+                // ghost (Liszt's fourth Consolation on a scan, bar 17)
+                if (!head.getShape().isSmallHead() && !hasBetterSmallTwin(head, heads)
+                        && !isGhostOf(head, beamHeads)) {
                     return false;
                 }
 
@@ -449,6 +461,29 @@ public class SigReducer
         }
 
         return any;
+    }
+
+    //-----------//
+    // isGhostOf //
+    //-----------//
+    /**
+     * Tell whether a standard head is so weak it is a ghost of the small heads among the
+     * provided heads: some of them is a small head of better grade.
+     */
+    private static boolean isGhostOf (Inter head,
+                                      List<Inter> heads)
+    {
+        if (head.getGrade() >= constants.maxGhostHeadGrade.getValue()) {
+            return false;
+        }
+
+        for (Inter other : heads) {
+            if (other.getShape().isSmallHead() && (other.getGrade() > head.getGrade())) {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     //--------------------//
