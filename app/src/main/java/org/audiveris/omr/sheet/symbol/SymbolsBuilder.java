@@ -216,6 +216,9 @@ public class SymbolsBuilder
         watch.start("dropPoorTuplets");
         dropPoorTuplets();
 
+        watch.start("dropFlatsOfCutNaturals");
+        dropFlatsOfCutNaturals();
+
         watch.start("addDrawnOrnaments");
         addDrawnOrnaments();
 
@@ -562,6 +565,60 @@ public class SymbolsBuilder
 
             if (tuplet != null) {
                 logger.debug("{} read from the PDF", tuplet);
+            }
+        }
+    }
+
+    //------------------------//
+    // dropFlatsOfCutNaturals //
+    //------------------------//
+    /**
+     * Remove the flats read on the upper part of a natural.
+     * <p>
+     * On a scan, a staff line may cut the tail of the right stem of a natural. Its upper part,
+     * a stem with a closed loop, is then read as a good flat, which beats the whole natural read
+     * with a lower grade (Liszt's second Ballade on a scan, page 12). A flat that lies within a
+     * natural of a natural's height, aligned with its left and top sides, while the natural goes on
+     * further down, is that piece. A taller glyph is rather a flat with a natural below it.
+     */
+    private void dropFlatsOfCutNaturals ()
+    {
+        final SIGraph sig = system.getSig();
+        final List<Inter> naturals = sig.inters(Shape.NATURAL);
+
+        if (naturals.isEmpty()) {
+            return;
+        }
+
+        final Scale scale = sheet.getScale();
+        final int maxShift = scale.toPixels(constants.maxCutNaturalShift);
+        final int minTail = scale.toPixels(constants.minCutNaturalTail);
+        final int maxHeight = scale.toPixels(constants.maxCutNaturalHeight);
+        final double minGrade = constants.minCutNaturalGrade.getValue();
+
+        for (Inter flat : sig.inters(Shape.FLAT)) {
+            final Rectangle fb = flat.getBounds();
+
+            for (Inter natural : naturals) {
+                if (natural.isRemoved() || (natural.getGrade() < minGrade)) {
+                    continue;
+                }
+
+                final Rectangle nb = natural.getBounds();
+
+                // Not a glyph made of the flat and of a natural below it
+                if (nb.height > maxHeight) {
+                    continue;
+                }
+
+                if ((Math.abs(nb.x - fb.x) <= maxShift) && (Math.abs(nb.y - fb.y) <= maxShift)
+                        && ((nb.x + nb.width) >= ((fb.x + fb.width) - maxShift))
+                        && (((nb.y + nb.height) - (fb.y + fb.height)) >= minTail)) {
+                    logger.debug("{} is the upper part of {}", flat, natural);
+                    flat.remove();
+
+                    break;
+                }
             }
         }
     }
@@ -2296,6 +2353,22 @@ public class SymbolsBuilder
         private final Constant.Ratio drawnDynamicsGrade = new Constant.Ratio(
                 0.8,
                 "Grade given to a dynamic that the PDF draws");
+
+        private final Scale.Fraction maxCutNaturalShift = new Scale.Fraction(
+                0.15,
+                "Maximum shift between the left or top sides of a natural and of a flat within it");
+
+        private final Scale.Fraction minCutNaturalTail = new Scale.Fraction(
+                0.5,
+                "Minimum length of a natural below a flat within it");
+
+        private final Scale.Fraction maxCutNaturalHeight = new Scale.Fraction(
+                3.6,
+                "Maximum height of a natural for a flat within it to be removed");
+
+        private final Constant.Ratio minCutNaturalGrade = new Constant.Ratio(
+                0.45,
+                "Minimum grade of a natural for a flat within it to be removed");
 
         private final Constant.Ratio countedFlagGrade = new Constant.Ratio(
                 0.6,
