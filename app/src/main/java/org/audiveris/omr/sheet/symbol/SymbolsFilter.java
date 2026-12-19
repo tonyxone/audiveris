@@ -56,6 +56,7 @@ import org.audiveris.omr.sig.inter.BeamGroupInter;
 import org.audiveris.omr.sig.inter.HeadChordInter;
 import org.audiveris.omr.sig.inter.HeadInter;
 import org.audiveris.omr.sig.inter.Inter;
+import org.audiveris.omr.sig.inter.LedgerInter;
 import org.audiveris.omr.sig.inter.LyricItemInter;
 import org.audiveris.omr.sig.inter.SentenceInter;
 import org.audiveris.omr.sig.inter.SlurInter;
@@ -79,6 +80,7 @@ import java.awt.Graphics2D;
 import java.awt.Point;
 import java.awt.Rectangle;
 import java.awt.geom.Area;
+import java.awt.geom.Line2D;
 import java.awt.image.BufferedImage;
 import java.util.ArrayList;
 import java.util.LinkedHashSet;
@@ -245,6 +247,18 @@ public class SymbolsFilter
                 3,
                 "Maximum number of chars for a word to be checked as a symbol");
 
+        private final Scale.Fraction ledgerFringe = new Scale.Fraction(
+                0.1,
+                "Margin erased on each side of a ledger, for the fringe of a scanned one");
+
+        private final Scale.Fraction minFringeLength = new Scale.Fraction(
+                0.4,
+                "Minimum length of a fringe run along a ledger to be erased");
+
+        private final Scale.Fraction maxFringeThickness = new Scale.Fraction(
+                0.1,
+                "Maximum thickness of the ink left along a ledger to be erased as its fringe");
+
         private final Constant.Ratio minHeadContextualGrade = new Constant.Ratio(
                 0.6,
                 "Minimum contextual grade to hide a head");
@@ -331,6 +345,9 @@ public class SymbolsFilter
          * Null value when processing strong inters, non-null value when processing weak ones.
          */
         private List<Glyph> systemWeaks;
+
+        /** Bounds of the current system heads left in place, not to be trimmed by a ledger. */
+        private final List<Rectangle> keptBoxes = new ArrayList<>();
 
         /**
          * Creates a new <code>SymbolsEraser</code> object.
@@ -723,6 +740,7 @@ public class SymbolsFilter
                 final List<Inter> strongs = new ArrayList<>();
                 final List<Inter> weaks = new ArrayList<>();
                 systemWeaks = null;
+                keptBoxes.clear();
 
                 for (Inter inter : sig.vertexSet()) {
                     if (inter.isRemoved()) {
@@ -765,12 +783,14 @@ public class SymbolsFilter
                     // pixels, even as an optional glyph, splits the clef in two and it is never
                     // recognized. Left whole, the clef is, and SigReducer then prefers it.
                     if (isBoostedStemLessHead(inter)) {
+                        keptBoxes.add(inter.getBounds());
                         continue;
                     }
 
                     // Likewise for a weak hollow or small head and its stem: the curl and line of
                     // a treble clef change fit them, and erasing them leaves no clef to find.
                     if (isWeakHead(inter) || isClefCurl(inter) || isRestStroke(inter)) {
+                        keptBoxes.add(inter.getBounds());
                         continue;
                     }
 
@@ -866,6 +886,135 @@ public class SymbolsFilter
                     GlyphGroup.SYMBOL);
 
             systemWeaks.addAll(glyphs);
+        }
+
+        //-------//
+        // visit //
+        //-------//
+        /**
+         * Erase a ledger with its fringe.
+         * <p>
+         * The glyph of a scanned ledger misses the fuzzy rows along its edges. Left behind, they
+         * hang as a hairline on the accidental just before the ledger and spoil its glyph, which
+         * then matches no shape (Tchaikovsky's August on a scan, page 4). So, along a good ledger,
+         * a band a bit thicker than the ledger is also cleared, column by column, wherever the ink
+         * there does not go on past the band: a stroke crossing the ledger, as the stem of a
+         * natural it runs into, keeps its pixels (Mozart's Fantasia in D minor on a scan, page 3),
+         * and so does any ink there thicker than a fringe, as the bar of a sharp (Beethoven's
+         * Tempest on a scan, page 4). Only runs along the ledger at least a bit long are cleared,
+         * and a head left in place, as a whole head on the ledger, keeps its pixels (Rain, last bar).
+         *
+         * @param ledger the ledger to erase
+         */
+        @Override
+        public void visit (LedgerInter ledger)
+        {
+            super.visit(ledger);
+
+            if (systemWeaks != null) {
+                return; // A weak ledger is kept apart as an optional glyph, as it is
+            }
+
+            final Line2D median = ledger.getMedian();
+
+            if ((median == null) || (median.getX2() <= median.getX1())) {
+                return;
+            }
+
+            final Scale scale = sheet.getScale();
+            final double margin = scale.toPixelsDouble(constants.ledgerFringe);
+            final int maxInk = scale.toPixels(constants.maxFringeThickness);
+            final int minLength = scale.toPixels(constants.minFringeLength);
+            final int half = (int) Math.ceil((ledger.getThickness() / 2) + margin);
+            final double slope = (median.getY2() - median.getY1()) / (median.getX2() - median.getX1());
+            final int xMin = Math.max(0, (int) Math.ceil(median.getX1()));
+            final int xMax = Math.min(buffer.getWidth() - 1, (int) Math.floor(median.getX2()));
+            final int width = xMax - xMin + 1;
+
+            if (width <= 0) {
+                return;
+            }
+
+            // Columns where the band may be cleared
+            final int[] tops = new int[width];
+            final boolean[] clear = new boolean[width];
+
+            for (int x = xMin; x <= xMax; x++) {
+                final int yc = (int) Math.rint(median.getY1() + (slope * (x - median.getX1())));
+                final int top = yc - half;
+                final int bottom = yc + half;
+                tops[x - xMin] = top;
+
+                if ((top < 1) || (bottom >= (buffer.getHeight() - 1))) {
+                    continue;
+                }
+
+                if (isInk(x, top - 1) || isInk(x, bottom + 1)) {
+                    continue; // Some stroke goes through the ledger here
+                }
+
+                if (isKept(x, top, bottom)) {
+                    continue; // A head left in place, as a whole one on the ledger
+                }
+
+                int ink = 0;
+
+                for (int y = top; y <= bottom; y++) {
+                    if (isInk(x, y)) {
+                        ink++;
+                    }
+                }
+
+                if (ink > maxInk) {
+                    continue; // Some symbol lies along the ledger here
+                }
+
+                clear[x - xMin] = true;
+            }
+
+            // A fringe runs along the ledger: a short run is rather the end of a curve that
+            // touches it, as the bowl of a flat (Pathetique first movement, bar 250 on a scan)
+            for (int dy = 0; dy <= (2 * half); dy++) {
+                int start = -1;
+
+                for (int i = 0; i <= width; i++) {
+                    final boolean on = (i < width) && clear[i] && isInk(xMin + i, tops[i] + dy);
+
+                    if (on) {
+                        if (start < 0) {
+                            start = i;
+                        }
+                    } else if (start >= 0) {
+                        if ((i - start) >= minLength) {
+                            for (int j = start; j < i; j++) {
+                                buffer.set(xMin + j, tops[j] + dy, BACKGROUND);
+                            }
+                        }
+
+                        start = -1;
+                    }
+                }
+            }
+        }
+
+        private boolean isKept (int x,
+                                int top,
+                                int bottom)
+        {
+            for (Rectangle box : keptBoxes) {
+                if ((x >= box.x) && (x < (box.x + box.width)) && (bottom >= box.y)
+                        && (top < (box.y + box.height))) {
+                    return true;
+                }
+            }
+
+            return false;
+        }
+
+        private boolean isInk (int x,
+                               int y)
+        {
+            return buffer.get(x, y) < 128;
         }
 
         //-------//
