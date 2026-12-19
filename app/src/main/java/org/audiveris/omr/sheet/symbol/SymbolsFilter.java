@@ -52,6 +52,7 @@ import org.audiveris.omr.sheet.ui.PixelBoard;
 import org.audiveris.omr.sheet.ui.ScrollImageView;
 import org.audiveris.omr.sig.SIGraph;
 import org.audiveris.omr.sig.inter.AbstractBeamInter;
+import org.audiveris.omr.sig.inter.AbstractChordInter;
 import org.audiveris.omr.sig.inter.BeamGroupInter;
 import org.audiveris.omr.sig.inter.HeadChordInter;
 import org.audiveris.omr.sig.inter.HeadInter;
@@ -256,6 +257,10 @@ public class SymbolsFilter
         private final Constant.Ratio minVoidHeadGrade = new Constant.Ratio(
                 0.4,
                 "Minimum own grade to hide a hollow head with a mere contextual grade");
+
+        private final Constant.Ratio minAnyVoidHeadGrade = new Constant.Ratio(
+                0.25,
+                "Minimum own grade to hide a hollow head, whatever its context");
 
         private final Constant.Ratio minPoorVoidHeadContextualGrade = new Constant.Ratio(
                 0.7,
@@ -604,6 +609,14 @@ public class SymbolsFilter
                 return false;
             }
 
+            // A very poor hollow match is most often the bowl of an accidental, which a good
+            // chord stem beside it lifts in context (Beethoven's Fifth on a scan: the lower of two
+            // stacked sharps read as a hollow head beside the chord's real one). Erasing it would
+            // leave no accidental to find, whatever its context.
+            if (isPoorHollowHead(inter)) {
+                return true;
+            }
+
             // A stem may lift a poor hollow match, often a piece of a clef change, above the
             // contextual limit (Mozart K. 545 bar 17 on a scan: small treble clef read as two
             // hollow heads on a stem the clef line makes). A poor own grade then needs a better
@@ -866,6 +879,37 @@ public class SymbolsFilter
                     GlyphGroup.SYMBOL);
 
             systemWeaks.addAll(glyphs);
+        }
+
+        //-------//
+        // visit //
+        //-------//
+        /**
+         * Erase the notes of a chord, except a very poor hollow head.
+         * <p>
+         * A good chord often takes in such a head: the lower of two stacked sharps before a chord
+         * (Beethoven's Fifth on a scan), read as a hollow head beside the chord's real one, on its
+         * stem. Erasing it with the chord would leave no accidental to find.
+         *
+         * @param chord the chord to erase
+         */
+        @Override
+        public void visit (AbstractChordInter chord)
+        {
+            for (Inter note : chord.getNotes()) {
+                if (!isPoorHollowHead(note)) {
+                    note.accept(this);
+                }
+            }
+        }
+
+        //------------------//
+        // isPoorHollowHead //
+        //------------------//
+        private static boolean isPoorHollowHead (Inter inter)
+        {
+            return (inter.getShape() == Shape.NOTEHEAD_VOID)
+                    && (inter.getGrade() < constants.minAnyVoidHeadGrade.getValue());
         }
 
         //-------//
