@@ -21,6 +21,7 @@
 // </editor-fold>
 package org.audiveris.omr.sig.inter;
 
+import org.audiveris.omr.constant.Constant;
 import org.audiveris.omr.constant.ConstantSet;
 import org.audiveris.omr.glyph.Glyph;
 import org.audiveris.omr.glyph.Shape;
@@ -297,7 +298,8 @@ public class TupletInter
     //-------------//
     /**
      * Try to create a tuplet inter, checking that there is at least one (head) chord
-     * nearby, and that the glyph does not stand on a ledger or within a line of text.
+     * nearby, that the glyph is not flat, and that it does not stand on a ledger or within a line
+ * of text.
      * <p>
      * What is left of the ledgers between the stems of notes high above the staff can look
      * like a 3, and so can a letter of a direction such as "poco cresc. ed agitato".
@@ -333,6 +335,15 @@ public class TupletInter
         }
 
         final Rectangle box = glyph.getBounds();
+
+        // A tuplet digit is taller than wide: a flat glyph is a piece of a slur, a ledger or an
+        // accent (Liszt's third Consolation on a scan, bar 22: a 33x10 smudge under the notes was
+        // read as a 3 and cut the triplets of the whole beam group)
+        if (box.width > (constants.maxTupletWidthRatio.getValue() * box.height)) {
+            logger.debug("Discarding flat tuplet candidate glyph#{}", glyph.getId());
+
+            return null;
+        }
 
         for (Inter ledger : system.getSig().inters(LedgerInter.class)) {
             if (box.contains(ledger.getCenter())) {
@@ -421,5 +432,9 @@ public class TupletInter
         private final Scale.Fraction maxTupletChordDy = new Scale.Fraction(
                 3,
                 "Maximum ordinate gap between tuplet and closest chord");
+
+        private final Constant.Ratio maxTupletWidthRatio = new Constant.Ratio(
+                1.6,
+                "Maximum width of a tuplet sign, as a ratio of its height");
     }
 }
