@@ -469,11 +469,14 @@ public class AlterInter
     // removeHeadsInside //
     //-------------------//
     /**
-     * Remove the weak void heads that this natural sign overlaps.
+     * Remove the weak void heads that this natural sign overlaps, or the very poor ones that a
+     * good sharp or flat overlaps.
      * <p>
      * The box between the two strokes of a natural looks like a void head, and the stroke of a
      * natural just right of it like its stem. Such a head comes out when nothing else claims
      * these pixels, as the naturals of a key change at the end of a system.
+     * The bowl of a flat or the box of a sharp may be read as a very poor void head as well,
+     * which a good chord next to it takes in (Chopin's first Ballade on a scan, page 6).
      * A real head never lies under its accidental, which stands left of the whole chord.
      *
      * @param systemHeads ordered collection of heads in system, updated
@@ -481,7 +484,18 @@ public class AlterInter
      */
     public boolean removeHeadsInside (List<Inter> systemHeads)
     {
-        if ((shape != Shape.NATURAL) || (staff == null)) {
+        if (staff == null) {
+            return false;
+        }
+
+        final double maxHeadGrade;
+
+        if (shape == Shape.NATURAL) {
+            maxHeadGrade = constants.maxInsideHeadGrade.getValue();
+        } else if (((shape == Shape.SHARP) || (shape == Shape.FLAT)) && (getGrade() >= constants
+                .minRemovingAlterGrade.getValue())) {
+            maxHeadGrade = constants.maxPoorInsideHeadGrade.getValue();
+        } else {
             return false;
         }
 
@@ -492,8 +506,7 @@ public class AlterInter
                 constants.minHeadOverlap.getValue() * staff.getSpecificInterline());
 
         for (Inter head : new ArrayList<>(systemHeads)) {
-            if ((head.getShape() != Shape.NOTEHEAD_VOID) || (head.getGrade() >= constants
-                    .maxInsideHeadGrade.getValue())) {
+            if ((head.getShape() != Shape.NOTEHEAD_VOID) || (head.getGrade() >= maxHeadGrade)) {
                 continue;
             }
 
@@ -708,6 +721,14 @@ public class AlterInter
         private final Constant.Ratio maxInsideHeadGrade = new Constant.Ratio(
                 0.35,
                 "Maximum grade of a void head under a natural sign, to be removed");
+
+        private final Constant.Ratio maxPoorInsideHeadGrade = new Constant.Ratio(
+                0.25,
+                "Maximum grade of a void head under a sharp or flat sign, to be removed");
+
+        private final Constant.Ratio minRemovingAlterGrade = new Constant.Ratio(
+                0.5,
+                "Minimum grade of a sharp or flat sign to remove a void head under it");
     }
 
     //-------//
