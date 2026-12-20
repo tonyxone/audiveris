@@ -481,9 +481,10 @@ public class BeamStructure
 
         if (topMap.size() != bottomMap.size()) {
             // Stuck beams show inner borders only where a gap opens between them:
-            // keep the outer borders, splitLines() will separate the beams if needed
-            keepOnly(topMap, topMap.firstKey());
-            keepOnly(bottomMap, bottomMap.lastKey());
+            // keep the outer borders, splitLines() will separate the beams if needed.
+            // A border much shorter than the others is rather that of a hook stuck on the beam.
+            keepOnly(topMap, outerLongKey(topMap, false));
+            keepOnly(bottomMap, outerLongKey(bottomMap, true));
         }
 
         // Loop on beam lines
@@ -781,6 +782,44 @@ public class BeamStructure
         return null;
     }
 
+    //--------------//
+    // outerLongKey //
+    //--------------//
+    /**
+     * Report the offset of the outer border line, among those not much shorter than the
+     * longest one.
+     *
+     * @param lines   map of border lines, sorted by offset
+     * @param reverse true to start from the bottom (last offset)
+     * @return offset of the line to keep
+     */
+    private static Double outerLongKey (SortedMap<Double, Line2D> lines,
+                                        boolean reverse)
+    {
+        double maxLength = 0;
+
+        for (Line2D line : lines.values()) {
+            maxLength = Math.max(maxLength, line.getX2() - line.getX1());
+        }
+
+        final List<Double> keys = new ArrayList<>(lines.keySet());
+
+        if (reverse) {
+            Collections.reverse(keys);
+        }
+
+        for (Double key : keys) {
+            final Line2D line = lines.get(key);
+
+            if ((line.getX2() - line.getX1()) >= (maxLength * constants.minOuterBorderRatio
+                    .getValue())) {
+                return key;
+            }
+        }
+
+        return keys.get(0);
+    }
+
     //--------------------//
     // purgeSectionSlopes //
     //--------------------//
@@ -990,6 +1029,10 @@ public class BeamStructure
     private static class Constants
             extends ConstantSet
     {
+        private final Constant.Ratio minOuterBorderRatio = new Constant.Ratio(
+                0.5,
+                "Minimum length of a kept outer border, relative to the longest border");
+
         private final Constant.Double maxSectionSlopeGap = new Constant.Double(
                 "tangent",
                 0.3,
