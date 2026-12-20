@@ -21,6 +21,8 @@
 // </editor-fold>
 package org.audiveris.omr.sheet.stem;
 
+import org.audiveris.omr.constant.Constant;
+import org.audiveris.omr.constant.ConstantSet;
 import org.audiveris.omr.glyph.Glyph;
 import org.audiveris.omr.glyph.GlyphGroup;
 import org.audiveris.omr.glyph.Glyphs;
@@ -126,6 +128,8 @@ import java.util.Set;
 public class HeadLinker
 {
     //~ Static fields/initializers -----------------------------------------------------------------
+
+    private static final Constants constants = new Constants();
 
     private static final Logger logger = LoggerFactory.getLogger(HeadLinker.class);
 
@@ -312,6 +316,8 @@ public class HeadLinker
         }
 
         boolean linked = false;
+        boolean linkedNow = false; // Linked by this very call
+        boolean undef = false;
 
         for (HorizontalSide hSide : HorizontalSide.values()) {
             final SLinker sLinker = sLinkers.get(hSide);
@@ -345,12 +351,12 @@ public class HeadLinker
                 if (!botOk) {
                     if (clTop.link(stemProfile, linkProfile, append)) {
                         logger.debug("{} linked", clTop);
-                        linked = true;
+                        linked = linkedNow = true;
                     }
                 } else {
                     // Here, there seems to be potential connections on both vertical sides.
                     // - If the connections relate to the same glyph, then the head is not an end.
-                    //      So, stop processing this head immediately for both horizontal sides
+                    //      So, stop processing this side of the head
                     //      But stay open to a link coming later (from above or below)
                     // - If the connections relate to different glyphs, one is wrong
                     //      and we choose the standard connection (topRight or bottomLeft)
@@ -363,19 +369,27 @@ public class HeadLinker
 
                         hSides.add(hSide);
 
-                        return false;
+                        // A good head may just touch the stem of another chord on this side,
+                        // while its own stem lies on the other side, still to be linked.
+                        if (linkedNow
+                                || (head.getGrade() < constants.minTouchingHeadGrade.getValue())) {
+                            return false;
+                        }
+
+                        undef = true;
+                        continue;
                     }
                     switch (hSide) {
                         case LEFT -> {
                             if (clBot.link(stemProfile, linkProfile, append)) {
                                 logger.debug("{} linked", clBot);
-                                linked = true;
+                                linked = linkedNow = true;
                             }
                         }
                         case RIGHT -> {
                             if (clTop.link(stemProfile, linkProfile, append)) {
                                 logger.debug("{} linked", clTop);
-                                linked = true;
+                                linked = linkedNow = true;
                             }
                         }
                     }
@@ -383,9 +397,13 @@ public class HeadLinker
             } else if (botOk) {
                 if (clBot.link(stemProfile, linkProfile, append)) {
                     logger.debug("{} linked", clBot);
-                    linked = true;
+                    linked = linkedNow = true;
                 }
             }
+        }
+
+        if (undef && !linkedNow) {
+            return false;
         }
 
         if (!linked) {
@@ -2056,5 +2074,16 @@ public class HeadLinker
                 return asb.append('}').toString();
             }
         }
+    }
+
+    //-----------//
+    // Constants //
+    //-----------//
+    private static class Constants
+            extends ConstantSet
+    {
+        private final Constant.Ratio minTouchingHeadGrade = new Constant.Ratio(
+                0.6,
+                "Minimum grade for a head touching another stem to look for its own stem");
     }
 }
