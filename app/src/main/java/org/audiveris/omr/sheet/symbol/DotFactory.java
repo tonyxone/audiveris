@@ -50,6 +50,7 @@ import org.audiveris.omr.sig.inter.LedgerInter;
 import org.audiveris.omr.sig.inter.RepeatDotInter;
 import org.audiveris.omr.sig.inter.StaffBarlineInter;
 import org.audiveris.omr.sig.relation.AugmentationRelation;
+import org.audiveris.omr.sig.relation.BarGroupRelation;
 import org.audiveris.omr.sig.relation.Link;
 import org.audiveris.omr.sig.relation.Relation;
 import org.audiveris.omr.sig.relation.RepeatDotBarRelation;
@@ -459,6 +460,19 @@ public class DotFactory
                 system.getProfile());
 
         if (barLink == null) {
+            return;
+        }
+
+        // A repeat sign uses a double barline (thin-thick, thin-thin).
+        // Dots next to a lone thin barline are those of a chord ending the measure.
+        final BarlineInter bar = (BarlineInter) barLink.partner;
+
+        if ((bar.getShape() == Shape.THIN_BARLINE)
+                && sig.getRelations(bar, BarGroupRelation.class).isEmpty()) {
+            if (dot.isVip()) {
+                logger.info("VIP no repeat for {} next to lone {}", dot, bar);
+            }
+
             return;
         }
 
