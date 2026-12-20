@@ -1868,6 +1868,12 @@ public class PartwiseBuilder
         try {
             logger.debug("Visiting {}", sentence);
 
+            // A metronome whose beat unit was not recognized is rather some text with an equal sign
+            if ((sentence instanceof MetronomeInter metro) && (metro.getNote() == null)) {
+                logger.debug("Skipping {} with no beat unit", metro);
+                return;
+            }
+
             final String content = sentence.getValue();
             final Direction direction = factory.createDirection();
             final Point2D location = sentence.getLocation();
