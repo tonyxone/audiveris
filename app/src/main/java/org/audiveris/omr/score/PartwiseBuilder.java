@@ -1621,7 +1621,9 @@ public class PartwiseBuilder
         final boolean all = exportsOrphanGraces();
 
         for (HeadChordInter chord : measure.getHeadChords()) {
-            if (all || ((chord instanceof SmallChordInter) && isDrawn(chord))) {
+            // Drawn small chords, or beamed graces as exported on a scan
+            if (all || ((chord instanceof SmallChordInter small)
+                    && (isDrawn(small) || isBeamedGrace(small)))) {
                 return true;
             }
         }
