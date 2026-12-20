@@ -398,6 +398,13 @@ public class DynamicsInter
             double ios = intArea / shortArea;
             logger.debug("ios:{} {} intersects {}", ios, shorter, this);
 
+            // Letters of a dynamics share their height: a much taller box is rather made of
+            // the shorter dynamics and of other symbols (accidentals, tuplet signs...)
+            if (cplBox.height > (shortBox.height * constants.maxHeightRatio.getValue())) {
+                logger.debug("{} too tall to swallow {}", this, shorter);
+                continue;
+            }
+
             if (ios >= constants.iosMinRatio.getValue()) {
                 setGrade(Math.max(getGrade(), shorter.getGrade()));
 
@@ -429,5 +436,9 @@ public class DynamicsInter
         private final Constant.Ratio iosMinRatio = new Constant.Ratio(
                 0.8,
                 "Minimum area ratio of intersection over shorter dynamics");
+
+        private final Constant.Ratio maxHeightRatio = new Constant.Ratio(
+                1.4,
+                "Maximum height ratio of complex dynamics over the shorter one it swallows");
     }
 }
