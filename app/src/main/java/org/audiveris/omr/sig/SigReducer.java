@@ -83,6 +83,7 @@ import static org.audiveris.omr.sig.relation.Exclusion.ExclusionCause.INCOMPATIB
 import static org.audiveris.omr.sig.relation.Exclusion.ExclusionCause.OVERLAP;
 import org.audiveris.omr.sig.relation.HeadHeadRelation;
 import org.audiveris.omr.sig.relation.HeadStemRelation;
+import org.audiveris.omr.sig.relation.Link;
 import org.audiveris.omr.sig.relation.MeasureRepeatCountRelation;
 import org.audiveris.omr.sig.relation.MultipleRestCountRelation;
 import org.audiveris.omr.sig.relation.Relation;
@@ -184,6 +185,9 @@ public class SigReducer
     /** Should we purge weak inter instances?. */
     private final boolean purgeWeaks;
 
+    /** The notes each augmentation dot augmented at last check. */
+    private final Map<Inter, List<Inter>> dotTargets = new LinkedHashMap<>();
+
     //~ Constructors -------------------------------------------------------------------------------
 
     /**
@@ -200,6 +204,8 @@ public class SigReducer
 
         sig = system.getSig();
         scale = system.getSheet().getScale();
+
+        recordDotTargets();
     }
 
     //~ Methods ------------------------------------------------------------------------------------
@@ -553,12 +559,21 @@ public class SigReducer
     {
         logger.debug("S#{} checkAbnormals", system.getId());
 
+        // An augmentation dot whose note was removed meanwhile (a poor head in a chord, say)
+        // may augment another note within reach
+        for (Inter inter : sig.inters(AugmentationDotInter.class)) {
+            if (inter.isAbnormal() && !inter.isManual()) {
+                relinkDot((AugmentationDotInter) inter);
+            }
+        }
+
         final Set<Inter> toRemove = sig.vertexSet().stream() //
                 .filter(inter -> inter.isAbnormal()) //
                 .filter(inter -> !inter.canStayAbnormal()) //
                 .filter(inter -> !inter.isManual()) //
                 .collect(Collectors.toCollection(LinkedHashSet::new));
         toRemove.forEach(inter -> inter.remove());
+        recordDotTargets();
 
         return toRemove.size();
     }
@@ -2834,6 +2849,87 @@ public class SigReducer
     {
         reduce(new AdapterForLinks());
         purgeWeakSmallHeads();
+    }
+
+    //------------------//
+    // recordDotTargets //
+    //------------------//
+    /**
+     * Record the notes each augmentation dot augments.
+     */
+    private void recordDotTargets ()
+    {
+        dotTargets.clear();
+
+        for (Inter inter : sig.inters(AugmentationDotInter.class)) {
+            final List<Inter> notes = new ArrayList<>();
+
+            for (Relation rel : sig.getRelations(inter, AugmentationRelation.class)) {
+                notes.add(sig.getOppositeInter(inter, rel));
+            }
+
+            if (!notes.isEmpty()) {
+                dotTargets.put(inter, notes);
+            }
+        }
+    }
+
+    //-----------//
+    // relinkDot //
+    //-----------//
+    /**
+     * Link an augmentation dot to another note within reach, if the note it augmented
+     * has been removed since last check.
+     * <p>
+     * A dot the reduction itself unlinked (from a note with another dot, say) is left as is.
+     *
+     * @param dot the dot which has lost its target
+     */
+    private void relinkDot (AugmentationDotInter dot)
+    {
+        final List<Inter> notes = dotTargets.get(dot);
+
+        if ((notes == null) || notes.stream().noneMatch(Inter::isRemoved)) {
+            return;
+        }
+
+        // A hollow head on a beamed stem is shared with a lost longer note, which owned the dot
+        final List<Link> links = new ArrayList<>(dot.searchLinks(system));
+        links.removeIf(link -> isSharedHollowHead(link.partner));
+
+        if (links.isEmpty()) {
+            return;
+        }
+
+        if (dot.isVip()) {
+            logger.info("VIP relinking {} to {}", dot, links);
+        }
+
+        for (Link link : links) {
+            link.applyTo(dot);
+        }
+
+        dot.checkAbnormal();
+    }
+
+    //--------------------//
+    // isSharedHollowHead //
+    //--------------------//
+    /**
+     * Tell whether the provided inter is a hollow head on a beamed stem.
+     *
+     * @param inter the inter to check
+     * @return true if so
+     */
+    private static boolean isSharedHollowHead (Inter inter)
+    {
+        if (!(inter instanceof HeadInter head) || !ShapeSet.HollowHeads.contains(head.getShape())) {
+            return false;
+        }
+
+        final HeadChordInter chord = head.getChord();
+
+        return (chord != null) && !chord.getBeams().isEmpty();
     }
 
     //
