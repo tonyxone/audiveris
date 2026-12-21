@@ -111,7 +111,14 @@ public class TupletsBuilder
         final List<Staff> stavesAround = stack.getSystem().getStavesAround(tupletCenter);
         logger.trace("{} around:{}", tuplet, stavesAround);
 
+        final Rectangle tupletBox = tuplet.getBounds();
+
         for (AbstractChordInter chord : stack.getStandardChords()) {
+            // A rest read in the very ink of the sign competes with it, it is no embraced chord
+            if (chord.isRest() && tupletBox.contains(chord.getCenter())) {
+                continue;
+            }
+
             final List<Staff> chordStaves = new ArrayList<>(chord.getStaves());
             chordStaves.retainAll(stavesAround);
 
@@ -568,7 +575,7 @@ public class TupletsBuilder
                     first = chords;
 
                     if (tuplet.getGrade() < constants.minAlternativeGrade.getValue()) {
-                        return first;
+                        return overEndChord(tuplet, first) ? null : first;
                     }
                 }
 
@@ -589,7 +596,9 @@ public class TupletsBuilder
             }
         }
 
-        return (kept != null) ? kept : first;
+        final SortedSet<AbstractChordInter> result = (kept != null) ? kept : first;
+
+        return ((result != null) && overEndChord(tuplet, result)) ? null : result;
     }
 
     private static SortedSet<AbstractChordInter> embracedOnStaff (TupletInter tuplet,
@@ -634,6 +643,51 @@ public class TupletsBuilder
         logger.debug("{} {}", tuplet, collector.getStatusMessage());
 
         return null;
+    }
+
+    //--------------//
+    // overEndChord //
+    //--------------//
+    /**
+     * Tell whether the tuplet sign stands right over the first or the last of three or more
+     * unbeamed chords.
+     * <p>
+     * The number of a tuplet with no beam is centered on its bracket, hence over the middle of
+     * its chords, never over an end chord. A digit there is rather a fingering (as the "4-3"
+     * over the first chord of Morning Prayer, bar 20).
+     *
+     * @param tuplet the tuplet sign
+     * @param chords the embraced chords, ordered from left to right
+     * @return true if so
+     */
+    private static boolean overEndChord (TupletInter tuplet,
+                                         SortedSet<AbstractChordInter> chords)
+    {
+        if (chords.size() < 3) {
+            return false;
+        }
+
+        for (AbstractChordInter chord : chords) {
+            if (!chord.isRest() && !chord.getBeams().isEmpty()) {
+                return false;
+            }
+        }
+
+        final int signX = tuplet.getCenter().x;
+
+        for (AbstractChordInter chord : List.of(chords.first(), chords.last())) {
+            final Rectangle box = chord.getBounds();
+
+            if ((signX >= box.x) && (signX < (box.x + box.width))) {
+                if (tuplet.isVip()) {
+                    logger.info("VIP {} stands over end {}", tuplet, chord);
+                }
+
+                return true;
+            }
+        }
+
+        return false;
     }
 
     //---------------//
