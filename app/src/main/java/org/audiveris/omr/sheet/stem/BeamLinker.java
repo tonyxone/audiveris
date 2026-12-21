@@ -2072,7 +2072,7 @@ public class BeamLinker
                         if (ratio <= constants.maxShorterRatio.getValue()) {
                             // Validate ordinate of shorter beam WRT base beam
                             final double dy = crossPt.getY() - beamPt.getY();
-                            if (dy * yDir < 0) {
+                            if ((dy * yDir < 0) && !reachesBack(stemMedian, crossPt)) {
                                 logger.info("Not linking shorter {}", b);
                                 continue;
                             }
@@ -2096,6 +2096,30 @@ public class BeamLinker
                         }
                     }
                 }
+            }
+
+            //-------------//
+            // reachesBack //
+            //-------------//
+            /**
+             * Tell whether the stem runs, on the beam back side, at least down to the
+             * provided point.
+             * <p>
+             * A stem normally ends on its outer beam, so a shorter beam beyond that end is not
+             * its own. But in a group with stems on both sides (a cross-staff group for example),
+             * a stem may run through its group up to a shorter beam lying on its back side.
+             *
+             * @param stemMedian the stem median line
+             * @param pt         the point where the stem crosses the shorter beam median
+             * @return true if stem reaches the point
+             */
+            private boolean reachesBack (Line2D stemMedian,
+                                         Point2D pt)
+            {
+                final double yBack = (yDir < 0) ? Math.max(stemMedian.getY1(), stemMedian.getY2())
+                        : Math.min(stemMedian.getY1(), stemMedian.getY2());
+
+                return ((yBack - pt.getY()) * yDir) <= 0;
             }
 
             //-----------//
