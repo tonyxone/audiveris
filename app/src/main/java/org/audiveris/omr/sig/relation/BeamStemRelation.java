@@ -372,7 +372,22 @@ public class BeamStemRelation
                 Math.max(0, stemLine.getY1() - crossPt.getY()),
                 Math.max(0, crossPt.getY() - stemLine.getY2()));
 
-        bRel.setOutGaps(scale.pixelsToFrac(xGap), scale.pixelsToFrac(yGap), profile);
+        // A negative xGap is a stem lying inside the beam end.
+        // Touching ink (a clef, a slur) may lengthen a good beam a bit beyond its last stem,
+        // so for such a beam this is graded as an overlap.
+        // Not for a hook or a beam as short as a hook, whose ink crossing a stem is rather an
+        // accidental or a flag, nor for a weak standard beam, which is often a piece of slur
+        // passing by a chord stem (thinner small beams get lower grades, they are kept).
+        final boolean overlapOk = !beam.isHook()
+                && (beam.getBounds().width >= scale.toPixels(constants.minOverlapBeamLength))
+                && (beam.isSmall()
+                        || (beam.getGrade() >= constants.minOverlapBeamGrade.getValue()));
+
+        if (overlapOk) {
+            bRel.setInOutGaps(scale.pixelsToFrac(xGap), scale.pixelsToFrac(yGap), profile);
+        } else {
+            bRel.setOutGaps(scale.pixelsToFrac(xGap), scale.pixelsToFrac(yGap), profile);
+        }
 
         if (bRel.getGrade() >= bRel.getMinGrade()) {
             // Beware: extension must be the maximum y extension in beam y range
@@ -495,6 +510,14 @@ public class BeamStemRelation
 
         @SuppressWarnings("unused")
         private final Scale.Fraction yGapMax_p3 = new Scale.Fraction(4.0, "Idem for profile 3");
+
+        private final Scale.Fraction minOverlapBeamLength = new Scale.Fraction(
+                1.5,
+                "Minimum beam length to accept a stem inside the beam end");
+
+        private final Constant.Ratio minOverlapBeamGrade = new Constant.Ratio(
+                0.5,
+                "Minimum beam grade to accept a stem inside the beam end");
 
         private final Scale.Fraction xInGapMax = new Scale.Fraction(
                 0.5,
