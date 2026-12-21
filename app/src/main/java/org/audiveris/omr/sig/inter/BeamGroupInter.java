@@ -50,6 +50,8 @@ import org.audiveris.omr.sig.relation.StemAlignmentRelation;
 import org.audiveris.omr.util.Entities;
 import org.audiveris.omr.util.Jaxb;
 
+import ij.process.ByteProcessor;
+
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -1245,11 +1247,15 @@ public class BeamGroupInter
      * @param minXOverlap  minimum abscissa overlap to be neighbors
      * @param maxYDistance maximum vertical distance to be neighbors
      * @param maxSlopeDiff maximum difference in slope to be neighbors
+     * @param filter       binary image to check stems between beams, or null
+     * @param minCheckedGap minimum white gap between beams to require a crossing stem
      */
     private static void groupBeams (List<Inter> beams,
                                     double minXOverlap,
                                     double maxYDistance,
-                                    double maxSlopeDiff)
+                                    double maxSlopeDiff,
+                                    ByteProcessor filter,
+                                    double minCheckedGap)
     {
         if (beams.isEmpty()) {
             return;
@@ -1285,7 +1291,8 @@ public class BeamGroupInter
                 final Rectangle bBox = b.getBounds();
 
                 if (luBox.intersects(bBox)) {
-                    if (canBeNeighbors(beam, b, minXOverlap, maxYDistance, maxSlopeDiff)) {
+                    if (canBeNeighbors(beam, b, minXOverlap, maxYDistance, maxSlopeDiff)
+                            && ((filter == null) || isCrossedByStem(beam, b, filter, minCheckedGap))) {
                         group.addMember(b);
                     }
                 } else if (bBox.y >= yBreak) {
@@ -1316,6 +1323,69 @@ public class BeamGroupInter
         }
     }
 
+    //-----------------//
+    // isCrossedByStem //
+    //-----------------//
+    /**
+     * Check whether some stem crosses the white gap between the two provided beams.
+     * <p>
+     * Beams of a group are close to one another, and every stem of the group crosses all
+     * the gaps between them. A wider gap with no stem across separates two groups.
+     *
+     * @param one           a beam
+     * @param two           another beam
+     * @param filter        binary image
+     * @param minCheckedGap minimum white gap to check
+     * @return true if gap is small enough or crossed by a stem
+     */
+    private static boolean isCrossedByStem (AbstractBeamInter one,
+                                            AbstractBeamInter two,
+                                            ByteProcessor filter,
+                                            double minCheckedGap)
+    {
+        final Line2D m1 = one.getMedian();
+        final Line2D m2 = two.getMedian();
+        final int x1 = (int) Math.ceil(Math.max(m1.getX1(), m2.getX1()));
+        final int x2 = (int) Math.floor(Math.min(m1.getX2(), m2.getX2()));
+        final double xMid = (x1 + x2) / 2.0;
+        final boolean oneAbove = LineUtil.yAtX(m1, xMid) < LineUtil.yAtX(m2, xMid);
+        final AbstractBeamInter upper = oneAbove ? one : two;
+        final AbstractBeamInter lower = oneAbove ? two : one;
+        final Line2D mu = upper.getMedian();
+        final Line2D ml = lower.getMedian();
+        final double gap = (LineUtil.yAtX(ml, xMid) - (lower.getHeight() / 2))
+                - (LineUtil.yAtX(mu, xMid) + (upper.getHeight() / 2));
+
+        if (gap < minCheckedGap) {
+            return true;
+        }
+
+        final int maxX = filter.getWidth() - 1;
+        final int maxY = filter.getHeight() - 1;
+
+        for (int x = Math.max(0, x1); x <= Math.min(x2, maxX); x++) {
+            final int yTop = (int) Math.ceil(LineUtil.yAtX(mu, x) + (upper.getHeight() / 2));
+            final int yBot = (int) Math.floor(LineUtil.yAtX(ml, x) - (lower.getHeight() / 2));
+            int white = 0;
+
+            for (int y = Math.max(0, yTop); y <= Math.min(yBot, maxY); y++) {
+                if (filter.get(x, y) != 0) {
+                    white++;
+                }
+            }
+
+            if (white <= 1) {
+                return true; // A stem fills the gap at this abscissa
+            }
+        }
+
+        if (one.isVip() || two.isVip()) {
+            logger.info("VIP no stem across gap between {} and {}", one, two);
+        }
+
+        return false;
+    }
+
     //----------------------//
     // populateCueAggregate //
     //----------------------//
@@ -1335,7 +1405,9 @@ public class BeamGroupInter
                 beams,
                 scale.toPixels(constants.cueMinXOverlap),
                 scale.toPixels(constants.cueMaxYDistance),
-                constants.cueMaxSlopeDiff.getValue());
+                constants.cueMaxSlopeDiff.getValue(),
+                null,
+                0);
     }
 
     //----------------//
@@ -1349,12 +1421,34 @@ public class BeamGroupInter
      */
     public static void populateSystem (SystemInfo system)
     {
+        populateSystem(system, null);
+    }
+
+    //----------------//
+    // populateSystem //
+    //----------------//
+    /**
+     * Populate a system with all the needed BeamGroupInter instances to gather the
+     * system beams.
+     * <p>
+     * With a binary image, two beams far enough apart vertically are grouped only if some stem
+     * crosses the white gap between them (beams of two staves, say, may lie close above
+     * one another).
+     *
+     * @param system the system to populate
+     * @param filter binary image of the sheet, or null
+     */
+    public static void populateSystem (SystemInfo system,
+                                       ByteProcessor filter)
+    {
         final Scale scale = system.getSheet().getScale();
         groupBeams(
                 system.getSig().inters(AbstractBeamInter.class),
                 scale.toPixels(constants.minXOverlap),
                 scale.toPixels(constants.maxYDistance),
-                constants.maxSlopeDiff.getValue());
+                constants.maxSlopeDiff.getValue(),
+                filter,
+                scale.toPixelsDouble(constants.minStemCheckedGap));
     }
 
     //~ Inner classes ------------------------------------------------------------------------------
@@ -1385,6 +1479,10 @@ public class BeamGroupInter
         private final Scale.Fraction maxYDistance = new Scale.Fraction(
                 1.2, // Was 1.5
                 "Maximum vertical distance between subsequent beams of a group");
+
+        private final Scale.Fraction minStemCheckedGap = new Scale.Fraction(
+                0.45,
+                "Minimum white gap between beams to require a stem across");
 
         private final Scale.Fraction cueMaxYDistance = new Scale.Fraction(
                 1.0, // Was 1.5
