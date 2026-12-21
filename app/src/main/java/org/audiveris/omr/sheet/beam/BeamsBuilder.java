@@ -276,7 +276,7 @@ public class BeamsBuilder
         buildHooks();
 
         // Group system beams into beam groups
-        BeamGroupInter.populateSystem(system);
+        BeamGroupInter.populateSystem(system, pixelFilter);
     }
 
     //---------------//
