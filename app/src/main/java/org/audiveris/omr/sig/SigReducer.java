@@ -161,8 +161,8 @@ public class SigReducer
     private static final Class<?>[] beamCompClasses = new Class<?>[] { AbstractBeamInter.class };
 
     /** Inter classes that can overlap with a slur. */
-    private static final Class<?>[] slurCompClasses = new Class<?>[] { AbstractFlagInter.class,
-            AlterInter.class, BarlineInter.class, StaffBarlineInter.class };
+    private static final Class<?>[] slurCompClasses = new Class<?>[] { AbstractBeamInter.class,
+            AbstractFlagInter.class, AlterInter.class, BarlineInter.class, StaffBarlineInter.class };
 
     /** Inter classes that can overlap with a stem. */
     private static final Class<?>[] stemCompClasses = new Class<?>[] { SlurInter.class,
