@@ -34,6 +34,7 @@ import org.audiveris.omr.sig.relation.Relation;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
+import java.awt.Point;
 import java.awt.Rectangle;
 
 /**
@@ -130,11 +131,30 @@ public abstract class AbstractNoteInter
      */
     public int getAbsolutePitch ()
     {
-        AbstractChordInter chord = getChord();
-        Measure measure = chord.getMeasure();
-        ClefInter clef = measure.getClefBefore(getCenter(), getStaff());
+        final ClefInter clef = getClef(getStaff());
 
         return ClefInter.absolutePitchOf(clef, getIntegerPitch());
+    }
+
+    //---------//
+    // getClef //
+    //---------//
+    /**
+     * Report the clef that applies to this note in the provided staff.
+     * <p>
+     * The clef must stand before the note head: a head whose left side lies left of a clef
+     * center is stacked on that clef (like a last note printed right over a clef change),
+     * so it keeps the clef defined before.
+     *
+     * @param theStaff the staff to look into
+     * @return the clef found, or null
+     */
+    private ClefInter getClef (Staff theStaff)
+    {
+        final Measure measure = getChord().getMeasure();
+        final Rectangle box = getBounds();
+
+        return measure.getClefBefore(new Point(box.x, box.y + (box.height / 2)), theStaff);
     }
 
     //----------//
@@ -203,9 +223,7 @@ public abstract class AbstractNoteInter
      */
     public int getOctave ()
     {
-        AbstractChordInter chord = getChord();
-        Measure measure = chord.getMeasure();
-        ClefInter clef = measure.getClefBefore(getCenter(), getStaff());
+        final ClefInter clef = getClef(getStaff());
 
         return ClefInter.octaveOf(clef, pitch);
     }
@@ -220,9 +238,7 @@ public abstract class AbstractNoteInter
      */
     public NoteStep getStep ()
     {
-        AbstractChordInter chord = getChord();
-        Measure measure = chord.getMeasure();
-        ClefInter clef = measure.getClefBefore(getCenter(), staff);
+        final ClefInter clef = getClef(staff);
 
         return ClefInter.noteStepOf(clef, getIntegerPitch());
     }
