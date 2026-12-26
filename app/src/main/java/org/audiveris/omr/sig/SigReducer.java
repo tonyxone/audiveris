@@ -81,6 +81,7 @@ import org.audiveris.omr.sig.relation.DoubleDotRelation;
 import org.audiveris.omr.sig.relation.Exclusion;
 import static org.audiveris.omr.sig.relation.Exclusion.ExclusionCause.INCOMPATIBLE;
 import static org.audiveris.omr.sig.relation.Exclusion.ExclusionCause.OVERLAP;
+import org.audiveris.omr.sig.relation.FlagStemRelation;
 import org.audiveris.omr.sig.relation.HeadHeadRelation;
 import org.audiveris.omr.sig.relation.HeadStemRelation;
 import org.audiveris.omr.sig.relation.MeasureRepeatCountRelation;
@@ -1640,6 +1641,10 @@ public class SigReducer
                     continue;
                 }
 
+                if (areStackedFlags(left, right)) {
+                    continue;
+                }
+
                 final Rectangle rightBox = right.getBounds();
 
                 if (GeoUtil.iou(leftBox, rightBox) >= minIou) {
@@ -3030,6 +3035,61 @@ public class SigReducer
         return toRemove.isEmpty();
     }
 
+    //-----------------//
+    // areStackedFlags //
+    //-----------------//
+    /**
+     * Tell whether the two provided inters are the flags of two notes stacked on distinct stems.
+     * <p>
+     * When two flagged notes are close one above the other, each on its own stem, the tail of the
+     * upper flag often runs into the lower stem and flag. On a scan, the upper flag glyph then takes
+     * some ink of the lower flag, and the two flags would exclude each other as overlapping
+     * (Bach's Chaconne on a scan, page 1). They don't, as long as each lies on its own stem and the
+     * stems are apart.
+     *
+     * @param left  an inter
+     * @param right another inter
+     * @return true for two flags on distinct stems
+     */
+    private boolean areStackedFlags (Inter left,
+                                     Inter right)
+    {
+        if (!(left instanceof AbstractFlagInter) || !(right instanceof AbstractFlagInter)) {
+            return false;
+        }
+
+        final Set<Inter> leftStems = getFlagStems(left);
+        final Set<Inter> rightStems = getFlagStems(right);
+
+        if (leftStems.isEmpty() || rightStems.isEmpty()) {
+            return false;
+        }
+
+        for (Inter stem : leftStems) {
+            if (rightStems.contains(stem)) {
+                return false;
+            }
+        }
+
+        final int minDx = scale.toPixels(constants.minStackedFlagDx);
+
+        return Math.abs(left.getBounds().x - right.getBounds().x) >= minDx;
+    }
+
+    //--------------//
+    // getFlagStems //
+    //--------------//
+    private Set<Inter> getFlagStems (Inter flag)
+    {
+        final Set<Inter> stems = new LinkedHashSet<>();
+
+        for (Relation rel : sig.getRelations(flag, FlagStemRelation.class)) {
+            stems.add(sig.getOppositeInter(flag, rel));
+        }
+
+        return stems;
+    }
+
     //~ Static Methods -----------------------------------------------------------------------------
 
     //------------//
@@ -3240,6 +3300,10 @@ public class SigReducer
         private final Constant.Ratio minScanSmallHeadGrade = new Constant.Ratio(
                 0.5,
                 "Minimum grade of a small black head kept on a scan after reduction");
+
+        private final Scale.Fraction minStackedFlagDx = new Scale.Fraction(
+                0.4,
+                "Minimum horizontal shift between two flags on distinct stems to overlap");
 
         private final Scale.Fraction maxTwinShift = new Scale.Fraction(
                 0.15,
