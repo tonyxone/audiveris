@@ -384,6 +384,21 @@ public class SymbolsBuilder
             }
         }
 
+        // A flag whose end runs into a fingering digit is read as nothing at all: it is read again
+        // without the digit, and the digit on its own (Mozart's K545 finale on a scan: a fingering
+        // 5 hangs under the flag of each eighth with its stem down)
+        if (evals.length == 0) {
+            final Glyph[] parts = splitStuckDigit(glyph, closestStaff);
+
+            if (parts != null) {
+                logger.debug("{} read as a flag with a digit stuck at its end", glyph);
+                evaluateGlyph(parts[0]);
+                evaluateGlyph(parts[1]);
+
+                return;
+            }
+        }
+
         // A flag the PDF draws there is proposed, from its own pixels, when the classifier proposes
         // no flag for the glyph and none is there yet: it may score a plain flag too low to keep it
         final Map.Entry<Shape, Glyph> drawnFlag = isFlagged(glyph, evals) ? null
@@ -1497,6 +1512,97 @@ public class SymbolsBuilder
         return ((flag != null) && (dot != null)) ? new Glyph[]{flag, dot} : null;
     }
 
+    //-----------------//
+    // splitStuckDigit //
+    //-----------------//
+    /**
+     * Split a glyph read as nothing into a flag beside a stem and a digit stuck beyond it.
+     * <p>
+     * A fingering digit printed right past the flag of a stem, below a flag down or above a flag
+     * up, often touches it on a scan. The glyph of both matches no shape. Its rows are cut, one
+     * after the other, at the height of a digit from the end away from the flag base: the cut is
+     * kept where the part left beside the stem reads well enough as a flag of that direction.
+     *
+     * @param glyph the glyph read as nothing
+     * @param staff the closest staff
+     * @return the flag and digit glyphs, or null if no such cut is found
+     */
+    private Glyph[] splitStuckDigit (Glyph glyph,
+                                     Staff staff)
+    {
+        if (!VectorSymbols.of(sheet).isEmpty()) {
+            return null;
+        }
+
+        final Rectangle box = glyph.getBounds();
+        final double interline = staff.getSpecificInterline();
+        final int minDigit = (int) Math.rint(constants.minStuckDigitHeight.getValue() * interline);
+        final int maxDigit = (int) Math.rint(constants.maxStuckDigitHeight.getValue() * interline);
+
+        if (box.height < (minDigit + (constants.minCutFlagHeight.getValue() * interline))) {
+            return null;
+        }
+
+        // A stem right on the left of the glyph, along its height
+        final int maxDx = (int) Math.ceil(constants.maxCutFlagStemDx.getValue() * interline);
+        StemInter stem = null;
+
+        for (Inter inter : system.getSig().inters(StemInter.class)) {
+            final Rectangle sb = inter.getBounds();
+
+            if ((Math.abs((sb.x + sb.width) - box.x) <= maxDx) && (sb.y < (box.y + box.height))
+                    && (box.y < (sb.y + sb.height))) {
+                stem = (StemInter) inter;
+                break;
+            }
+        }
+
+        if (stem == null) {
+            return null;
+        }
+
+        // A stem going up from its head carries a flag up at its top, with a digit above it
+        final Rectangle sb = stem.getBounds();
+        final boolean flagUp = (box.y - sb.y) < ((sb.y + sb.height) - (box.y + box.height));
+        final double minGrade = constants.minCutFlagGrade.getValue();
+        Glyph[] best = null;
+        double bestGrade = 0;
+
+        for (int digit = minDigit; digit <= Math.min(maxDigit, box.height - 1); digit++) {
+            final int cut = flagUp ? digit : (box.height - digit);
+            final Glyph flag = flagUp ? subGlyph(glyph, cut, box.height - 1)
+                    : subGlyph(glyph, 0, cut - 1);
+            final Glyph rest = flagUp ? subGlyph(glyph, 0, cut - 1)
+                    : subGlyph(glyph, cut, box.height - 1);
+
+            if ((flag == null) || (rest == null)) {
+                continue;
+            }
+
+            final Evaluation[] flagEvals = classifier.evaluate(
+                    flag,
+                    system,
+                    1,
+                    Grades.symbolMinGrade,
+                    EnumSet.of(Classifier.Condition.CHECKED));
+
+            if (flagEvals.length == 0) {
+                continue;
+            }
+
+            final Shape shape = flagEvals[0].shape;
+            final boolean rightWay = flagUp ? ShapeSet.FlagsUp.contains(shape)
+                    : ShapeSet.FlagsDown.contains(shape);
+
+            if (rightWay && (flagEvals[0].grade >= minGrade) && (flagEvals[0].grade > bestGrade)) {
+                bestGrade = flagEvals[0].grade;
+                best = new Glyph[]{flag, rest};
+            }
+        }
+
+        return best;
+    }
+
     //----------//
     // subGlyph //
     //----------//
@@ -2344,6 +2450,26 @@ public class SymbolsBuilder
         private final Constant.Ratio minFlagGrade = new Constant.Ratio(
                 0.5,
                 "Classifier grade from which a flag proposed for a glyph needs no help from the PDF");
+
+        private final Scale.Fraction minStuckDigitHeight = new Scale.Fraction(
+                0.5,
+                "Minimum height of a digit cut off the end of a flag");
+
+        private final Scale.Fraction maxStuckDigitHeight = new Scale.Fraction(
+                1.4,
+                "Maximum height of a digit cut off the end of a flag");
+
+        private final Scale.Fraction minCutFlagHeight = new Scale.Fraction(
+                1.0,
+                "Minimum height of a flag left after cutting a digit off");
+
+        private final Scale.Fraction maxCutFlagStemDx = new Scale.Fraction(
+                0.2,
+                "Maximum gap between a stem and a flag left after cutting a digit off");
+
+        private final Constant.Ratio minCutFlagGrade = new Constant.Ratio(
+                0.6,
+                "Minimum classifier grade of a flag left after cutting a digit off");
 
         private final Constant.Ratio drawnFlagGrade = new Constant.Ratio(
                 0.8,
