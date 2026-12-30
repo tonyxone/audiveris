@@ -67,6 +67,8 @@ import java.util.TreeSet;
  * This is the case for the right-most chord below,
  * found in Dichterliebe01 example, part 2, page 2, measure 14:<br>
  * <img src="doc-files/shortDoubleStem.png" alt="Example of shared stem">
+ * <br>
+ * A beamed chord whose stem cannot be divided is not split at all.
  * <p>
  * The general approach works in three phases:
  * <ol>
@@ -372,6 +374,11 @@ public class ChordSplitter
                 }
 
                 rootStem.remove();
+            } else if (sig.hasRelation(rootStem, BeamStemRelation.class)) {
+                // The sub-chords would share stem and beams, hence time and duration,
+                // but the beam group would play them one after the other
+                logger.debug("{} not split, beamed as a whole", chord);
+                return;
             } else {
                 processStem(rootStem, allPartitions); // Shared mode
             }
