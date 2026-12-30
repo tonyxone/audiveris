@@ -410,14 +410,21 @@ public class LedgersBuilder
                     continue;
                 }
 
+                // The box of a tilted staff line may reach the second ledgers
+                final double yTheo = staffLine.yAt(middle.getX()) + (side * interline);
+                final double offset = (middle.getY() - yTheo) / interline;
+
+                if (Math.abs(offset) > constants.maxFirstLedgerShift.getValue()) {
+                    continue;
+                }
+
                 // Evaluate the stick where it lies
                 final GradeImpacts impacts = suite.getImpacts(
                         new StickContext(stick, middle.getY()));
 
                 if ((impacts != null) && (impacts.getGrade() >= constants.minOffsetGrade
                         .getValue())) {
-                    final double yTheo = staffLine.yAt(middle.getX()) + (side * interline);
-                    samples.add((middle.getY() - yTheo) / interline);
+                    samples.add(offset);
                 }
             }
         }
@@ -864,6 +871,10 @@ public class LedgersBuilder
         private final Scale.Fraction ledgerMarginY = new Scale.Fraction(
                 0.35,
                 "Margin on ledger ordinate WRT theoretical ordinate");
+
+        private final Constant.Ratio maxFirstLedgerShift = new Constant.Ratio(
+                0.5,
+                "Maximum shift, in interlines, of a first ledger from its theoretical ordinate");
 
         private final Constant.Ratio minOffsetGrade = new Constant.Ratio(
                 0.7,
