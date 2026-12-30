@@ -67,6 +67,9 @@ public class HeadChordInter
 
     private static final Logger logger = LoggerFactory.getLogger(HeadChordInter.class);
 
+    /** Maximum number of flags on a stem (256th note). */
+    private static final int MAX_FLAGS = 6;
+
     /**
      * Compare two heads (assumed to be) of the same chord, ordered by increasing
      * distance from chord head ordinate.
@@ -299,7 +302,11 @@ public class HeadChordInter
     // getFlagsNumber //
     //----------------//
     /**
-     * Report the number of (individual) flags attached to the chord stem
+     * Report the number of (individual) flags attached to the chord stem.
+     * <p>
+     * Until the reduction, a flag scanned in many pieces may be read once per set of pieces, all
+     * the readings being attached to the stem: beyond any possible number of flags, only the
+     * best reading counts.
      *
      * @return the number of individual flags
      */
@@ -307,6 +314,7 @@ public class HeadChordInter
     public int getFlagsNumber ()
     {
         int count = 0;
+        AbstractFlagInter best = null;
 
         final StemInter stem = getStem();
 
@@ -316,10 +324,14 @@ public class HeadChordInter
             for (Relation rel : rels) {
                 AbstractFlagInter flagInter = (AbstractFlagInter) sig.getOppositeInter(stem, rel);
                 count += flagInter.getValue();
+
+                if ((best == null) || (flagInter.getGrade() > best.getGrade())) {
+                    best = flagInter;
+                }
             }
         }
 
-        return count;
+        return (count <= MAX_FLAGS) ? count : best.getValue();
     }
 
     //---------------//
