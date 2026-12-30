@@ -28,7 +28,9 @@ import org.audiveris.omr.math.LineUtil;
 import org.audiveris.omr.math.PointUtil;
 import org.audiveris.omr.math.Rational;
 import org.audiveris.omr.sheet.Part;
+import org.audiveris.omr.sheet.Picture;
 import org.audiveris.omr.sheet.Scale;
+import org.audiveris.omr.sheet.Sheet;
 import org.audiveris.omr.sheet.Skew;
 import org.audiveris.omr.sheet.Staff;
 import org.audiveris.omr.sheet.SystemInfo;
@@ -1321,6 +1323,36 @@ public class BeamGroupInter
                 }
             }
         }
+    }
+
+    //-------------//
+    // areSeparate //
+    //-------------//
+    /**
+     * Tell whether two beams lying one above the other belong to separate groups, because
+     * no stem crosses the white gap between them.
+     *
+     * @param one a beam
+     * @param two another beam
+     * @return true if the beams overlap in abscissa and no stem crosses the gap between them
+     */
+    public static boolean areSeparate (AbstractBeamInter one,
+                                       AbstractBeamInter two)
+    {
+        final Line2D m1 = one.getMedian();
+        final Line2D m2 = two.getMedian();
+
+        if (Math.min(m1.getX2(), m2.getX2()) <= Math.max(m1.getX1(), m2.getX1())) {
+            return false;
+        }
+
+        final Sheet sheet = one.getSig().getSystem().getSheet();
+
+        return !isCrossedByStem(
+                one,
+                two,
+                sheet.getPicture().getSource(Picture.SourceKey.NO_STAFF),
+                sheet.getScale().toPixelsDouble(constants.minStemCheckedGap));
     }
 
     //-----------------//

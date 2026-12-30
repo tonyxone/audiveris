@@ -1743,7 +1743,8 @@ public class BeamLinker
                             final double xc = cross.getX();
                             final double dx = Math.abs(
                                     xc - ((hSide == LEFT) ? m.getX1() : m.getX2()));
-                            if (dx < params.maxBeamSideDx) {
+                            if ((dx < params.maxBeamSideDx)
+                                    && !BeamGroupInter.areSeparate(beam, b)) {
                                 it.remove();
                             }
                         }
