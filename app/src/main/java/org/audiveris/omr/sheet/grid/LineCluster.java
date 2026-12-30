@@ -38,6 +38,7 @@ import java.awt.Rectangle;
 import java.awt.geom.Point2D;
 import java.util.ArrayList;
 import java.util.Collection;
+import java.util.Collections;
 import java.util.Comparator;
 import java.util.List;
 import java.util.Map.Entry;
@@ -64,6 +65,9 @@ public class LineCluster
                                                                    c2) -> Double.compare(
                                                                            c2.getTrueLength(),
                                                                            c1.getTrueLength());
+
+    /** Maximum total shortage of a staff line at its ends, in interlines. */
+    private static final double MAX_END_SHORTAGE = 3.0;
 
     //~ Instance fields ----------------------------------------------------------------------------
 
@@ -702,6 +706,45 @@ public class LineCluster
         return sb.toString();
     }
 
+    //---------//
+    // isShort //
+    //---------//
+    /**
+     * Tell whether an outer line of this cluster falls short of the inner lines, on left and
+     * right ends together.
+     *
+     * @param line the top or bottom line
+     * @return true if so
+     */
+    private boolean isShort (StaffFilament line)
+    {
+        final List<Integer> lefts = new ArrayList<>();
+        final List<Integer> rights = new ArrayList<>();
+
+        for (Entry<Integer, StaffFilament> entry : lines.entrySet()) {
+            final int pos = entry.getKey();
+
+            if ((pos != lines.firstKey()) && (pos != lines.lastKey())) {
+                final Rectangle box = entry.getValue().getBounds();
+                lefts.add(box.x);
+                rights.add(box.x + box.width);
+            }
+        }
+
+        if (lefts.isEmpty()) {
+            return false;
+        }
+
+        Collections.sort(lefts);
+        Collections.sort(rights);
+
+        final Rectangle box = line.getBounds();
+        final int shortage = Math.max(0, box.x - lefts.get(lefts.size() / 2))
+                + Math.max(0, rights.get(rights.size() / 2) - (box.x + box.width));
+
+        return shortage > (MAX_END_SHORTAGE * interlineScale.main);
+    }
+
     //------//
     // trim //
     //------//
@@ -710,7 +753,9 @@ public class LineCluster
      * <p>
      * We prune the cluster incrementally, choosing either the top line or the
      * bottom line of the cluster.
-     * We discard the line with the lower "true length".
+     * We discard the line whose ends fall short of the ends of the inner lines, as a row of
+     * ledgers does even when it is longer than a staff line hidden by beams, or else the line
+     * with the lower "true length".
      * <p>
      * TODO: We could also use the presence of long segments (much longer than typical
      * ledger length) to differentiate staff lines from sequences of ledgers.
@@ -739,8 +784,11 @@ public class LineCluster
 
             final StaffFilament line; // Which line to remove?
 
-            // Pick up line with lower true length
-            if (topWL < botWL) {
+            // Pick up the only line with short ends, or else the line with lower true length
+            final boolean topShort = isShort(top);
+            final boolean botShort = isShort(bot);
+
+            if ((topShort != botShort) ? topShort : (topWL < botWL)) {
                 line = top;
                 removed.add(lines.remove(lines.firstKey()));
             } else {
