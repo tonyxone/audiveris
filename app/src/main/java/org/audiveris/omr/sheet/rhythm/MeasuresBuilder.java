@@ -344,7 +344,8 @@ public class MeasuresBuilder
             Part part = head.getPart();
             Measure measure = part.getMeasureAt(head.getCenter());
 
-            if (measure.getStack() == lastStack) {
+            // A head may lie off the part measures, on a messy scan
+            if ((measure != null) && (measure.getStack() == lastStack)) {
                 if (logger.isDebugEnabled() || head.isVip()) {
                     logger.info("Courtesy {} purging {}", lastStack, head);
                 }
