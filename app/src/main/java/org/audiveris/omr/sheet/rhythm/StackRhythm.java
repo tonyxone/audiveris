@@ -26,6 +26,7 @@ import org.audiveris.omr.math.Rational;
 import org.audiveris.omr.score.TimeRational;
 import org.audiveris.omr.math.GeoUtil;
 import org.audiveris.omr.sheet.Staff;
+import org.audiveris.omr.sheet.rhythm.MeasureRhythm.LateEntry;
 import org.audiveris.omr.sig.SIGraph;
 import org.audiveris.omr.sig.inter.AbstractChordInter;
 import org.audiveris.omr.sig.inter.AbstractTimeInter;
@@ -106,6 +107,10 @@ public class StackRhythm
 
     /** The strict measures whose forced tuplets go with them. */
     private final Set<Measure> strictForced = new LinkedHashSet<>();
+
+    /** Measures to read with runs entering while a chord is held: off their time otherwise. */
+    private final Map<Measure, Map<AbstractChordInter, LateEntry>> lateEntries =
+            new LinkedHashMap<>();
 
     /** The time in force, as the page reading found it, if known. */
     private TimeRational time;
@@ -229,7 +234,8 @@ public class StackRhythm
                     tuning,
                     !noImplicit.contains(measure),
                     forced.getOrDefault(measure, Collections.emptyList()),
-                    strict.contains(measure)).process();
+                    strict.contains(measure),
+                    lateEntries.getOrDefault(measure, Collections.emptyMap())).process();
 
             if (!measureOk) {
                 measure.setAbnormal(true);
@@ -385,6 +391,7 @@ public class StackRhythm
             ok = retrySharedDots(ok);
             ok = retryInterleaved(ok);
             ok = retrySideColumns(ok);
+            ok = retryLateEntries(ok);
 
             if (!ok) {
                 logger.info("{}{} no correct rhythm", stack.getSystem().getLogPrefix(), stack);
@@ -696,6 +703,190 @@ public class StackRhythm
         }
 
         return reverted ? doProcess() : result;
+    }
+
+    //------------------//
+    // retryLateEntries //
+    //------------------//
+    /**
+     * Read again the measures still off their time with the runs that enter while a chord
+     * stemmed the other way is held as ending with that chord, kept so only where the measure
+     * then fits.
+     * <p>
+     * In piano arrangements, a dotted quarter on a stem up often comes with a lower voice that
+     * enters half a beat later on stems down, with no rest printed before it, and the next chord
+     * on a stem up follows the dotted quarter: with no voice free, the run had to wait for the
+     * end of the held chord, and pushed the rest of the measure too far.
+     * <p>
+     * Implicit tuplets may have been inferred to take that excess off, so a measure that does
+     * not fit is tried again without them.
+     *
+     * @param ok the current status
+     * @return the new status
+     */
+    private boolean retryLateEntries (boolean ok)
+    {
+        final Set<Measure> failed = new LinkedHashSet<>();
+        final boolean result = retryLateEntries(stack.getMeasures(), false, failed, ok);
+
+        return failed.isEmpty() ? result
+                : retryLateEntries(new ArrayList<>(failed), true, new LinkedHashSet<>(), result);
+    }
+
+    /**
+     * Read again the provided measures with runs entering under held chords.
+     *
+     * @param measures        the measures to try
+     * @param withoutImplicit true to also read the measures without implicit tuplets
+     * @param failed          (output) the measures tried that did not fit
+     * @param ok              the current status
+     * @return the new status
+     */
+    private boolean retryLateEntries (Collection<Measure> measures,
+                                      boolean withoutImplicit,
+                                      Set<Measure> failed,
+                                      boolean ok)
+    {
+        final Rational expected = stack.getExpectedDuration();
+
+        if ((expected == null) || stack.isImplicit()) {
+            return ok;
+        }
+
+        final SIGraph sig = stack.getSystem().getSig();
+        final Map<Measure, List<Relation>> links = new LinkedHashMap<>();
+
+        for (Measure measure : measures) {
+            if (fits(measure, expected) || (withoutImplicit && noImplicit.contains(measure))) {
+                continue;
+            }
+
+            final Map<AbstractChordInter, LateEntry> entries = new LinkedHashMap<>();
+            final List<Relation> added = new ArrayList<>();
+
+            for (Staff staff : measure.getPart().getStaves()) {
+                findLateEntries(measure, staff, entries, added);
+            }
+
+            if (!entries.isEmpty()) {
+                lateEntries.put(measure, entries);
+                links.put(measure, added);
+
+                if (withoutImplicit) {
+                    noImplicit.add(measure);
+                }
+            }
+        }
+
+        if (links.isEmpty()) {
+            return ok;
+        }
+
+        final boolean result = doProcess();
+
+        for (Map.Entry<Measure, List<Relation>> entry : links.entrySet()) {
+            final Measure measure = entry.getKey();
+
+            if (fits(measure, expected) && isSequential(measure) && (disorder(measure) < 2)) {
+                logger.info("{} off its time, read with runs entering under held chords", measure);
+            } else {
+                lateEntries.remove(measure);
+
+                if (withoutImplicit) {
+                    noImplicit.remove(measure);
+                }
+
+                for (Relation rel : entry.getValue()) {
+                    sig.removeEdge(rel);
+                }
+
+                failed.add(measure);
+            }
+        }
+
+        return failed.isEmpty() ? result : doProcess();
+    }
+
+    /**
+     * Look in a staff for the runs entering while a chord stemmed the other way is held.
+     * <p>
+     * The run goes until the next chord stemmed as the held one, or until the end of measure,
+     * and no rest is printed in between.
+     *
+     * @param measure the measure at hand
+     * @param staff   the staff to inspect
+     * @param entries (output) the late entries, by first chord of the run
+     * @param added   (output) the relations added between consecutive chords of a voice
+     */
+    private void findLateEntries (Measure measure,
+                                  Staff staff,
+                                  Map<AbstractChordInter, LateEntry> entries,
+                                  List<Relation> added)
+    {
+        final int sameX = sameAbscissa(measure);
+        final List<AbstractChordInter> chords = new ArrayList<>();
+
+        for (AbstractChordInter chord : measure.getStandardChords()) {
+            if (chord.getStaff() == staff) {
+                chords.add(chord);
+            }
+        }
+
+        Collections.sort(chords, Inters.byCenterAbscissa);
+
+        int next;
+
+        for (int i = 0; i < chords.size(); i = next) {
+            final AbstractChordInter holder = chords.get(i);
+            next = i + 1;
+
+            if (!isStemmed(holder) || (holder.getBeamGroup() != null)) {
+                continue;
+            }
+
+            while ((next < chords.size()) && isStemmed(chords.get(next))
+                    && (chords.get(next).getStemDir() != holder.getStemDir())) {
+                next++;
+            }
+
+            final List<AbstractChordInter> run = new ArrayList<>(chords.subList(i + 1, next));
+
+            if (run.isEmpty()
+                    || ((run.get(0).getCenter().x - holder.getCenter().x) <= sameX)
+                    || ((next < chords.size()) && !isStemmed(chords.get(next)))) {
+                continue;
+            }
+
+            entries.put(run.get(0), new LateEntry(holder, run));
+
+            for (int j = 1; j < run.size(); j++) {
+                linkInVoice(run.get(j - 1), run.get(j), added);
+            }
+
+            if (next < chords.size()) {
+                linkInVoice(holder, chords.get(next), added);
+            }
+        }
+    }
+
+    private static boolean isStemmed (AbstractChordInter chord)
+    {
+        return (chord.getClass() == HeadChordInter.class) && (chord.getStemDir() != 0);
+    }
+
+    private static void linkInVoice (AbstractChordInter prev,
+                                     AbstractChordInter next,
+                                     List<Relation> added)
+    {
+        final SIGraph sig = prev.getSig();
+        final boolean beamed = (prev.getBeamGroup() != null)
+                && (prev.getBeamGroup() == next.getBeamGroup());
+
+        if (!beamed && (sig.getRelation(prev, next, NextInVoiceRelation.class) == null)) {
+            final Relation rel = new NextInVoiceRelation();
+            sig.addEdge(prev, next, rel);
+            added.add(rel);
+        }
     }
 
     //------------------//

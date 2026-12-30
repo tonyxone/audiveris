@@ -62,6 +62,7 @@ import java.util.HashSet;
 import java.util.Iterator;
 import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Map;
 import java.util.Map.Entry;
 import java.util.Set;
 import java.util.TreeMap;
@@ -128,6 +129,9 @@ public class MeasureRhythm
     /** Groups of chords to read as implicit tuplets from the start. */
     private final List<List<AbstractChordInter>> forcedGroups;
 
+    /** The runs that enter while a chord is held, by their first chord. */
+    private final Map<AbstractChordInter, LateEntry> lateEntries;
+
     /** Whether a leftovers timing gave a chord the time of a chord timed after it. */
     private boolean timedLate;
 
@@ -167,7 +171,7 @@ public class MeasureRhythm
                           int[] tuning,
                           boolean implicit)
     {
-        this(measure, tuning, implicit, Collections.emptyList(), false);
+        this(measure, tuning, implicit, Collections.emptyList(), false, Collections.emptyMap());
     }
 
     /**
@@ -180,15 +184,18 @@ public class MeasureRhythm
      * @param forced   the groups of chords to read as implicit tuplets, ignored without
      *                 implicit tuplets
      * @param strict   true to map each chord to the voice ending first after the previous slot
+     * @param late     the runs that enter while a chord is held, by their first chord
      */
     public MeasureRhythm (Measure measure,
                           int[] tuning,
                           boolean implicit,
                           List<List<AbstractChordInter>> forced,
-                          boolean strict)
+                          boolean strict,
+                          Map<AbstractChordInter, LateEntry> late)
     {
         this.measure = measure;
         forcedGroups = forced;
+        lateEntries = late;
         this.strict = strict;
 
         final Part part = measure.getPart();
@@ -1232,6 +1239,39 @@ public class MeasureRhythm
     //~ Inner Classes ------------------------------------------------------------------------------
 
     //-----------//
+    // LateEntry //
+    //-----------//
+    /**
+     * A run of chords that enters while a chord of the same staff is held and ends with it,
+     * no rest showing the time before the run.
+     *
+     * @param holder the held chord
+     * @param run    the chords of the run
+     */
+    static record LateEntry(AbstractChordInter holder, List<AbstractChordInter> run)
+    {
+        /**
+         * Report when the run starts.
+         *
+         * @return the start time, or null if not known or not after the start of held chord
+         */
+        Rational start ()
+        {
+            Rational time = holder.getEndTime();
+
+            for (AbstractChordInter chord : run) {
+                if ((time == null) || (chord.getDuration() == null)) {
+                    return null;
+                }
+
+                time = time.minus(chord.getDuration());
+            }
+
+            return ((time != null) && (time.compareTo(holder.getTimeOffset()) > 0)) ? time : null;
+        }
+    }
+
+    //-----------//
     // Constants //
     //-----------//
     private static class Constants
@@ -1921,6 +1961,9 @@ public class MeasureRhythm
         {
             boolean ok = true;
 
+            // Runs entering while a chord is held
+            startLateEntries();
+
             // Chords grouped with previous chords
             // Check time consistency of grouped chords in the same narrow slot
             for (MeasureSlot narrow : slot.getMembers()) {
@@ -2127,6 +2170,31 @@ public class MeasureRhythm
 
                 if (done) {
                     applyMapping(); // Apply the mapping for real
+                }
+            }
+        }
+
+        //------------------//
+        // startLateEntries //
+        //------------------//
+        /**
+         * Start in a voice of its own each rookie known to enter while a chord is held, so
+         * that its run ends with the held chord.
+         */
+        private void startLateEntries ()
+        {
+            for (AbstractChordInter ch : rookies) {
+                final LateEntry entry = lateEntries.get(ch);
+
+                if ((entry == null) || (ch.getVoice() != null)) {
+                    continue;
+                }
+
+                final Rational start = entry.start();
+
+                if (start != null) {
+                    measure.addVoice(new Voice(ch, measure));
+                    ch.setAndPushTime(start);
                 }
             }
         }
