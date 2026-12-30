@@ -139,6 +139,12 @@ public class OctaveShiftInter
 
     private static final Logger logger = LoggerFactory.getLogger(OctaveShiftInter.class);
 
+    /** Page slope from which the line of a sign is followed along the slope. */
+    private static final double MIN_LINE_TILT = 0.0005;
+
+    /** Step between the slopes tried around the page slope. */
+    private static final double LINE_TILT_STEP = 0.0015;
+
     /** A word that is the value of an octave sign. */
     private static final Pattern OCTAVE_WORD = Pattern.compile(
             "\\(?(8|15|22)(va|vb|ma|mb|ba)?\\)?");
@@ -973,7 +979,8 @@ public class OctaveShiftInter
                 sheet.getPicture().getSource(Picture.SourceKey.BINARY),
                 glyph.getBounds(),
                 scale.getInterline(),
-                staff.getAbscissa(HorizontalSide.RIGHT));
+                staff.getAbscissa(HorizontalSide.RIGHT),
+                sheet.getSkew().getSlope());
         final int x2 = (end != null) ? Math.max(end, center.x + lineLg) : center.x + lineLg;
         os.line = new Line2D.Double(center, new Point(x2, center.y));
         os.setStaff(staff);
@@ -1099,7 +1106,12 @@ public class OctaveShiftInter
         final int interline = sheet.getScale().getInterline();
         final Rectangle box = glyph.getBounds();
         final int x1 = box.x + box.width;
-        final Integer end = lineEnd(buf, box, interline, staff.getAbscissa(HorizontalSide.RIGHT));
+        final Integer end = lineEnd(
+                buf,
+                box,
+                interline,
+                staff.getAbscissa(HorizontalSide.RIGHT),
+                sheet.getSkew().getSlope());
 
         if ((end == null) || ((end - x1) < (2 * interline))) {
             return false;
@@ -1182,8 +1194,12 @@ public class OctaveShiftInter
             }
 
             final Rectangle box = glyph.getBounds();
-            final Integer end = lineEnd(buf, box, interline, staff.getAbscissa(
-                    HorizontalSide.RIGHT));
+            final Integer end = lineEnd(
+                    buf,
+                    box,
+                    interline,
+                    staff.getAbscissa(HorizontalSide.RIGHT),
+                    sheet.getSkew().getSlope());
 
             if ((end == null) || (end - (box.x + box.width) < 2 * interline)) {
                 continue;
@@ -2125,21 +2141,55 @@ public class OctaveShiftInter
      * than between dashes or across a note that crosses it, up to its end hook if any.
      * A slur lying along or close to the line hides it for a while: columns inked on the
      * line row count as hidden line rather than as a gap, up to a limit.
+     * <p>
+     * On a tilted page, the row followed is tilted likewise, or nearly so: a flat row would
+     * leave the dashes after a few interlines, and the notes further on would not be shifted.
      *
      * @param buf       the binary image
      * @param box       the value glyph bounds
      * @param interline the staff interline
      * @param xMax      the right end of the staff
+     * @param slope     the slope of the page
      * @return the abscissa of the last line pixel, or null if no line follows the value
      */
     private static Integer lineEnd (ByteProcessor buf,
                                     Rectangle box,
                                     int interline,
-                                    int xMax)
+                                    int xMax,
+                                    double slope)
     {
         if ((buf == null) || (box.width <= 0) || (box.height <= 0)) {
             return null;
         }
+
+        if (Math.abs(slope) < MIN_LINE_TILT) {
+            return lineEndAlong(buf, box, interline, xMax, 0);
+        }
+
+        // The slope of the line may differ slightly from the global one
+        Integer best = null;
+
+        for (int i = -2; i <= 2; i++) {
+            final Integer end = lineEndAlong(buf, box, interline, xMax, slope + (i * LINE_TILT_STEP));
+
+            if ((end != null) && ((best == null) || (end > best))) {
+                best = end;
+            }
+        }
+
+        return best;
+    }
+
+    /**
+     * Report the abscissa where the line of an octave sign ends, along rows of the provided
+     * slope.
+     */
+    private static Integer lineEndAlong (ByteProcessor buf,
+                                         Rectangle box,
+                                         int interline,
+                                         int xMax,
+                                         double slope)
+    {
 
         final int width = Math.min(buf.getWidth(), xMax + interline);
         final int height = buf.getHeight();
@@ -2150,11 +2200,7 @@ public class OctaveShiftInter
         final int x1 = box.x + box.width;
         Integer best = null;
 
-        for (int r = box.y; r <= box.y + box.height; r++) {
-            if (r - clearance - 1 < 0 || r + clearance + 1 >= height) {
-                continue;
-            }
-
+        for (int r0 = box.y; r0 <= box.y + box.height; r0++) {
             int last = -1;
             int gap = 0;
             int covered = 0; // Columns since last line pixel where ink lies on the line row
@@ -2163,6 +2209,12 @@ public class OctaveShiftInter
             boolean lineSeen = false; // Before any line, a tall stem is a letter, as in "8va"
 
             for (int c = x1; c < width && gap <= maxGap && covered <= maxCovered; c++) {
+                final int r = r0 + (int) Math.rint(slope * (c - x1));
+
+                if (r - clearance - 1 < 0 || r + clearance + 1 >= height) {
+                    break;
+                }
+
                 final boolean core = buf.get(c, r - 1) == 0 || buf.get(c, r) == 0
                         || buf.get(c, r + 1) == 0;
                 final boolean clear = buf.get(c, r - clearance - 1) != 0
