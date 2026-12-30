@@ -300,8 +300,17 @@ public class KeyRoi
 
                     if (sl.getAlter() != null) {
                         final Glyph glyph = sl.getAlter().getGlyph();
+                        final Rectangle gBox = glyph.getBounds();
 
-                        if (glyph.getBounds().intersects(sRect)) {
+                        // On a scan, an item may touch the next one: a glyph that runs over the
+                        // middle of this slice is made of both, and holds the item to extract
+                        final int xMid = sRect.x + (sRect.width / 2);
+
+                        if ((gBox.x <= xMid) && ((gBox.x + gBox.width) > xMid)) {
+                            continue;
+                        }
+
+                        if (gBox.intersects(sRect)) {
                             if (g == null) {
                                 g = sImage.createGraphics();
                                 g.setColor(Color.white);
