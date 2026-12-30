@@ -30,8 +30,11 @@ import org.slf4j.LoggerFactory;
 
 import org.apache.pdfbox.io.RandomAccessReadBufferedFile;
 import org.apache.pdfbox.pdmodel.PDDocument;
+import org.apache.pdfbox.pdmodel.graphics.image.PDImage;
 import org.apache.pdfbox.rendering.ImageType;
 import org.apache.pdfbox.rendering.PDFRenderer;
+import org.apache.pdfbox.rendering.PageDrawer;
+import org.apache.pdfbox.rendering.PageDrawerParameters;
 
 import java.awt.RenderingHints;
 import java.awt.image.BufferedImage;
@@ -337,12 +340,47 @@ public abstract class ImageLoading
                     RenderingHints.KEY_INTERPOLATION,
                     RenderingHints.VALUE_INTERPOLATION_BICUBIC);
 
-            PDFRenderer renderer = new PDFRenderer(doc);
+            PDFRenderer renderer = new SmoothRenderer(doc);
             renderer.setRenderingHints(renderingHints);
             return renderer.renderImageWithDPI(
                     pageIndex,
                     constants.pdfResolution.getValue(),
                     ImageType.GRAY);
+        }
+    }
+
+    //----------------//
+    // SmoothRenderer //
+    //----------------//
+    /**
+     * A renderer that interpolates the images it enlarges.
+     * <p>
+     * PdfBox repeats the pixels of an enlarged image, whatever the rendering hints, unless the
+     * PDF asks for interpolation: a page scanned at 200 dpi then gets jagged edges and staff
+     * lines of uneven thickness.
+     */
+    private static class SmoothRenderer
+            extends PDFRenderer
+    {
+        SmoothRenderer (PDDocument doc)
+        {
+            super(doc);
+        }
+
+        @Override
+        protected PageDrawer createPageDrawer (PageDrawerParameters parameters)
+            throws IOException
+        {
+            return new PageDrawer(parameters)
+            {
+                @Override
+                public void drawImage (PDImage image)
+                    throws IOException
+                {
+                    image.setInterpolate(true);
+                    super.drawImage(image);
+                }
+            };
         }
     }
 
