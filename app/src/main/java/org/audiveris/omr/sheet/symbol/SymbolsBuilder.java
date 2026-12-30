@@ -441,7 +441,8 @@ public class SymbolsBuilder
 
         // On a scan, the classifier scores an eighth or 32nd rest too low to be kept, sometimes
         // below the minimum grade, though it is its first choice: one with the dimensions of such
-        // a rest, within its staff, is kept
+        // a rest, within its staff, is kept. So is an eighth rest close to its staff, unless its
+        // grade is really too low
         final Shape scannedRest = scannedRestShape(glyph, closestStaff);
 
         if ((scannedRest != null) && ((evals.length == 0) || ((evals[0].shape == scannedRest)
@@ -454,7 +455,9 @@ public class SymbolsBuilder
                             0.0,
                             EnumSet.of(Classifier.Condition.CHECKED));
 
-            if ((firsts.length > 0) && (firsts[0].shape == scannedRest)) {
+            if ((firsts.length > 0) && (firsts[0].shape == scannedRest)
+                    && (isWithinStaff(glyph, closestStaff)
+                            || (firsts[0].grade >= constants.minOffStaffRestGrade.getValue()))) {
                 final Evaluation rest = new Evaluation(
                         scannedRest,
                         constants.scannedRestGrade.getValue());
@@ -1726,6 +1729,25 @@ public class SymbolsBuilder
         return kept.toArray(Evaluation[]::new);
     }
 
+    //---------------//
+    // isWithinStaff //
+    //---------------//
+    /**
+     * Tell whether the center of a glyph lies between the first and last lines of a staff.
+     *
+     * @param glyph the glyph to check
+     * @param staff the staff
+     * @return true if so
+     */
+    private static boolean isWithinStaff (Glyph glyph,
+                                          Staff staff)
+    {
+        final Point2D center = glyph.getCenter2D();
+
+        return (center.getY() > staff.getFirstLine().yAt(center.getX())) //
+                && (center.getY() < staff.getLastLine().yAt(center.getX()));
+    }
+
     //------------------//
     // scannedRestShape //
     //------------------//
@@ -1770,9 +1792,12 @@ public class SymbolsBuilder
 
         final double centerY = box.y + (box.height / 2.0);
         final double centerX = box.x + (box.width / 2.0);
+        final double margin = (shape == Shape.EIGHTH_REST) //
+                ? (constants.maxOffStaffRestGap.getValue() * interline)
+                : 0;
 
-        if ((centerY <= staff.getFirstLine().yAt(centerX))
-                || (centerY >= staff.getLastLine().yAt(centerX))) {
+        if ((centerY <= (staff.getFirstLine().yAt(centerX) - margin))
+                || (centerY >= (staff.getLastLine().yAt(centerX) + margin))) {
             return null;
         }
 
@@ -2212,6 +2237,14 @@ public class SymbolsBuilder
         private final Constant.Ratio scannedRestGrade = new Constant.Ratio(
                 0.7,
                 "Grade given to an eighth or 32nd rest of the expected dimensions on a scan");
+
+        private final Constant.Ratio minOffStaffRestGrade = new Constant.Ratio(
+                0.1,
+                "Minimum classifier grade for a scanned eighth rest off its staff");
+
+        private final Constant.Ratio maxOffStaffRestGap = new Constant.Ratio(
+                3.5,
+                "Maximum distance, in interlines, from staff to a scanned eighth rest");
 
         private final Constant.Ratio minRestHeadGap = new Constant.Ratio(
                 0.6,
