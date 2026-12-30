@@ -21,10 +21,20 @@
 // </editor-fold>
 package org.audiveris.omr.sheet.rhythm;
 
+import org.audiveris.omr.classifier.Classifier;
+import org.audiveris.omr.classifier.Evaluation;
+import org.audiveris.omr.classifier.ShapeClassifier;
+import org.audiveris.omr.glyph.Glyph;
+import org.audiveris.omr.glyph.GlyphFactory;
 import org.audiveris.omr.glyph.Shape;
 import org.audiveris.omr.math.Rational;
 import org.audiveris.omr.score.TimeRational;
 import org.audiveris.omr.math.GeoUtil;
+import org.audiveris.omr.run.RunTable;
+import org.audiveris.omr.run.RunTableFactory;
+import static org.audiveris.omr.run.Orientation.VERTICAL;
+import org.audiveris.omr.sheet.Picture;
+import org.audiveris.omr.sheet.Sheet;
 import org.audiveris.omr.sheet.Staff;
 import org.audiveris.omr.sig.SIGraph;
 import org.audiveris.omr.sig.inter.AbstractChordInter;
@@ -43,6 +53,8 @@ import org.audiveris.omr.sig.relation.NextInVoiceRelation;
 import org.audiveris.omr.sig.relation.Relation;
 import org.audiveris.omr.sig.relation.SameTimeRelation;
 
+import ij.process.ByteProcessor;
+
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -52,6 +64,7 @@ import java.util.Arrays;
 import java.util.Collection;
 import java.util.Collections;
 import java.util.Comparator;
+import java.util.EnumSet;
 import java.util.Iterator;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
@@ -77,6 +90,18 @@ public class StackRhythm
 
     /** Chords closer than this, in interlines, are at the same abscissa. */
     private static final double SAME_ABSCISSA = 0.25;
+
+    /** Dimensions of the "2" of a duplet, in interlines. */
+    private static final double MIN_TWO_WIDTH = 0.65;
+
+    private static final double MAX_TWO_WIDTH = 1.1;
+
+    private static final double MIN_TWO_HEIGHT = 0.95;
+
+    private static final double MAX_TWO_HEIGHT = 1.45;
+
+    /** Minimum classifier grade for the "2" of a duplet. */
+    private static final double MIN_TWO_GRADE = 0.05;
 
     /**
      * Alternative voice penalties {noLink, stemDiffTwo, staffDiff}, tried in turn on a stack
@@ -1731,7 +1756,68 @@ public class StackRhythm
         final Rectangle box = pair.get(0).getBounds().union(pair.get(1).getBounds());
         box.grow(interline, 2 * interline);
 
-        return twos.stream().anyMatch(box::intersects);
+        return twos.stream().anyMatch(box::intersects) || hasTwoShape(box, pair);
+    }
+
+    //-------------//
+    // hasTwoShape //
+    //-------------//
+    /**
+     * Whether a glyph with the size and the shape of a "2" lies in the provided box, off the
+     * chords: on a scan, the text reader misses most of the lone digits (Debussy's Clair de lune
+     * at 200 dpi).
+     * <p>
+     * The classifier may grade such an italic digit quite low: a low grade is enough here, since
+     * the pair is read as a duplet only if the measure then fits its time.
+     *
+     * @param box  the box to search
+     * @param pair the chords of the pair
+     * @return true if so
+     */
+    private boolean hasTwoShape (Rectangle box,
+                                 List<AbstractChordInter> pair)
+    {
+        final Sheet sheet = stack.getSystem().getSheet();
+        final int interline = sheet.getInterline();
+        final ByteProcessor buffer = sheet.getPicture().getSource(Picture.SourceKey.NO_STAFF);
+
+        if (buffer == null) {
+            return false;
+        }
+
+        final Rectangle roi = box.intersection(
+                new Rectangle(0, 0, buffer.getWidth(), buffer.getHeight()));
+
+        if (roi.isEmpty()) {
+            return false;
+        }
+
+        final RunTable table = new RunTableFactory(VERTICAL).createTable(buffer, roi);
+
+        for (Glyph glyph : GlyphFactory.buildGlyphs(table, roi.getLocation())) {
+            final Rectangle gb = glyph.getBounds();
+
+            if ((gb.width < (MIN_TWO_WIDTH * interline)) || (gb.width > (MAX_TWO_WIDTH * interline))
+                    || (gb.height < (MIN_TWO_HEIGHT * interline))
+                    || (gb.height > (MAX_TWO_HEIGHT * interline))
+                    || pair.stream().anyMatch(chord -> chord.getBounds().intersects(gb))) {
+                continue;
+            }
+
+            for (Evaluation eval : ShapeClassifier.getInstance().evaluate(
+                    glyph,
+                    interline,
+                    2,
+                    MIN_TWO_GRADE,
+                    EnumSet.noneOf(Classifier.Condition.class))) {
+                if ((eval.shape == Shape.DIGIT_2) || (eval.shape == Shape.TIME_TWO)) {
+                    logger.debug("{} {} read as a duplet sign", stack, glyph);
+                    return true;
+                }
+            }
+        }
+
+        return false;
     }
 
     //----------//
