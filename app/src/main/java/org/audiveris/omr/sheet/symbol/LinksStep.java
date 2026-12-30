@@ -23,6 +23,7 @@ package org.audiveris.omr.sheet.symbol;
 
 import org.audiveris.omr.constant.Constant;
 import org.audiveris.omr.constant.ConstantSet;
+import org.audiveris.omr.glyph.Shape;
 import org.audiveris.omr.score.Page;
 import org.audiveris.omr.sheet.PartBarline;
 import org.audiveris.omr.sheet.Sheet;
@@ -37,6 +38,7 @@ import org.audiveris.omr.sig.inter.OctaveShiftInter;
 import org.audiveris.omr.sig.inter.HeadChordInter;
 import org.audiveris.omr.sig.inter.Inter;
 import org.audiveris.omr.sig.inter.LyricItemInter;
+import org.audiveris.omr.sig.inter.RestInter;
 import org.audiveris.omr.sig.inter.SentenceInter;
 import org.audiveris.omr.sig.inter.SlurInter;
 import org.audiveris.omr.sig.inter.TremoloInter;
@@ -125,6 +127,41 @@ public class LinksStep
         }
     }
 
+    //--------------//
+    // dropFarRests //
+    //--------------//
+    /**
+     * Drop the poor rests lying far from their staff.
+     * <p>
+     * Two stacked digits of a fingering look like a quarter rest, and the 7 of a bar number or
+     * of a tempo like an eighth rest. The rest of a voice may be that far, but it is then as
+     * good as any other rest.
+     *
+     * @param system the system to process
+     */
+    private void dropFarRests (SystemInfo system)
+    {
+        for (Inter inter : system.getSig().inters(RestInter.class)) {
+            final RestInter rest = (RestInter) inter;
+
+            if (rest.isRemoved() || rest.isManual() || (rest.getPitch() == null)) {
+                continue;
+            }
+
+            final double pitch = Math.abs(rest.getPitch());
+            final double grade = rest.getGrade();
+
+            if (((rest.getShape() == Shape.QUARTER_REST) //
+                    && (pitch >= constants.minFarQuarterRestPitch.getValue())
+                    && (grade < constants.minFarQuarterRestGrade.getValue()))
+                    || ((pitch >= constants.minFarRestPitch.getValue())
+                            && (grade < constants.minFarRestGrade.getValue()))) {
+                logger.debug("S#{} far {} dropped", system.getId(), rest);
+                rest.remove();
+            }
+        }
+    }
+
     //----------//
     // doSystem //
     //----------//
@@ -138,6 +175,9 @@ public class LinksStep
         // A vector PDF tells which symbols are really drawn
         watch.start("VectorChecker");
         VectorChecker.checkSymbols(system);
+
+        // Digits read as rests far from their staff
+        dropFarRests(system);
 
         // Fill each measure with all detected clef(s) and key if any
         // Because key change detection requires access to effective clef and key
@@ -281,6 +321,24 @@ public class LinksStep
     private static class Constants
             extends ConstantSet
     {
+        private final Constant.Double minFarQuarterRestPitch = new Constant.Double(
+                "pitch",
+                7.0,
+                "Minimum distance from staff middle line for a quarter rest to be far");
+
+        private final Constant.Ratio minFarQuarterRestGrade = new Constant.Ratio(
+                0.74,
+                "Minimum grade for a far quarter rest");
+
+        private final Constant.Double minFarRestPitch = new Constant.Double(
+                "pitch",
+                11.0,
+                "Minimum distance from staff middle line for any rest to be far");
+
+        private final Constant.Ratio minFarRestGrade = new Constant.Ratio(
+                0.64,
+                "Minimum grade for a far rest of any kind");
+
         private final Constant.Boolean printWatch = new Constant.Boolean(
                 false,
                 "Should we print out the stop watch?");
