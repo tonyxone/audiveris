@@ -27,6 +27,7 @@ import org.audiveris.omr.score.Page;
 import org.audiveris.omr.sheet.PartBarline;
 import org.audiveris.omr.sheet.Sheet;
 import org.audiveris.omr.sheet.SystemInfo;
+import org.audiveris.omr.sheet.curve.BreakTieFinder;
 import org.audiveris.omr.sheet.curve.TieFinder;
 import org.audiveris.omr.sheet.vector.VectorChecker;
 import org.audiveris.omr.sheet.rhythm.Measure;
@@ -124,6 +125,9 @@ public class LinksStep
                 slur.checkStaffTie(systemHeadChords);
             }
         }
+
+        // Ties cut by the end of a system
+        new BreakTieFinder(sheet).process();
     }
 
     //----------//
