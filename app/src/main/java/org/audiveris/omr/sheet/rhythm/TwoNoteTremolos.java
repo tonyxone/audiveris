@@ -230,10 +230,17 @@ public abstract class TwoNoteTremolos
             }
         }
 
+        // Neither the heads nor the dots of the first chord, printed over the strokes, are strokes
         final List<Rectangle> heads = new ArrayList<>();
 
         for (Inter note : c1.getNotes()) {
             heads.add(note.getBounds());
+
+            final Inter dot = ((HeadInter) note).getFirstAugmentationDot();
+
+            if (dot != null) {
+                heads.add(dot.getBounds());
+            }
         }
 
         for (Inter note : c2.getNotes()) {
