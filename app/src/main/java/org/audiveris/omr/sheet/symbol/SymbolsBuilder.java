@@ -1850,7 +1850,17 @@ public class SymbolsBuilder
             }
         }
 
-        return false;
+        // On a rough scan, the grade is shared between the two sizes of F clef
+        final Evaluation[] top = classifier.evaluate(
+                glyph,
+                system,
+                2,
+                0.0,
+                EnumSet.noneOf(Classifier.Condition.class));
+
+        return (top.length == 2) && ShapeSet.BassClefs.contains(top[0].shape)
+                && ShapeSet.BassClefs.contains(top[1].shape)
+                && ((top[0].grade + top[1].grade) >= constants.minBassClefChangeEval.getValue());
     }
 
     //--------------------//
@@ -1860,8 +1870,9 @@ public class SymbolsBuilder
      * Tell whether a glyph is the small treble clef of a clef change within a staff.
      * <p>
      * The classifier hardly knows this shape: it scores it too low to be kept, often below 0.1,
-     * though G_CLEF is its first choice. Besides that choice, the glyph must have the dimensions
-     * of such a clef and stand where it does, from a bit above the staff to a bit below it.
+     * though G_CLEF is its first choice, or on a rough scan one of the first after another
+     * choice as poor. Besides that choice, the glyph must have the dimensions of such a clef and
+     * stand where it does, from a bit above the staff to a bit below it.
      *
      * @param glyph the glyph to check
      * @param staff the closest staff
@@ -1893,11 +1904,31 @@ public class SymbolsBuilder
         final Evaluation[] top = classifier.evaluate(
                 glyph,
                 system,
-                1,
+                3,
                 0.0,
                 EnumSet.noneOf(Classifier.Condition.class));
 
-        return (top.length > 0) && (top[0].shape == Shape.G_CLEF);
+        if (top.length == 0) {
+            return false;
+        }
+
+        if (top[0].shape == Shape.G_CLEF) {
+            return true;
+        }
+
+        if (!VectorSymbols.of(sheet).isEmpty()
+                || (top[0].grade >= constants.maxClefChangeRivalGrade.getValue())) {
+            return false;
+        }
+
+        for (Evaluation eval : top) {
+            if (ShapeSet.TrebleClefs.contains(eval.shape)
+                    && (eval.grade >= constants.minClefChangeEval.getValue())) {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     //----------//
@@ -2442,6 +2473,14 @@ public class SymbolsBuilder
         private final Scale.Fraction maxBassClefChangeRise = new Scale.Fraction(
                 1.8,
                 "Maximum gap from the bottom of a small bass clef up from the bottom line of its staff");
+
+        private final Constant.Ratio maxClefChangeRivalGrade = new Constant.Ratio(
+                0.2,
+                "Maximum classifier grade of another shape for a small treble clef on a scan");
+
+        private final Constant.Ratio minClefChangeEval = new Constant.Ratio(
+                0.05,
+                "Minimum classifier grade of a G clef for a small treble clef on a scan");
 
         private final Constant.Ratio minBassClefChangeEval = new Constant.Ratio(
                 0.25,
