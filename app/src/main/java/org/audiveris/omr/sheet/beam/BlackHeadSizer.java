@@ -283,7 +283,7 @@ public class BlackHeadSizer
      * <p>
      * A page of a known font tells its small heads itself: a few grace notes, as the beamed
      * pairs of the third movement of Beethoven's Pathetique sonata, are too few spots for the
-     * quorum.
+     * quorum. A single small head drawn is enough (Kiss the Rain, page 1).
      * <p>
      * On a scan, a page with only a few grace notes (Brahms waltz op. 39 no. 10, Mozart's
      * Sonata facile) shows only a few such spots, hence a low quorum. A single spot is enough:
@@ -456,7 +456,7 @@ public class BlackHeadSizer
 
         private final Constant.Integer minDrawnSmallHeads = new Constant.Integer(
                 "heads",
-                2,
+                1,
                 "Minimum count of small heads drawn by a known font to enable small heads");
 
         private final Constant.Integer smallHeadsQuorum = new Constant.Integer(
