@@ -197,6 +197,19 @@ public abstract class VectorChecker
                 continue;
             }
 
+            // Neither is an augmentation dot read where a full font draws no dot around, as the
+            // end of a ledger beside the whole note of a tremolo, in the fifth page of Sakamoto's
+            // Merry Christmas Mr. Lawrence. One read a bit off its place stays.
+            if (!same && (kind == Kind.AUGMENTATION_DOT) && vectorSymbols.isFullFont()
+                    && isFarFromDots(vectorSymbols, inter, scale)) {
+                if (inter.isVip()) {
+                    logger.info("VIP {} no dot drawn around by the PDF", inter);
+                }
+
+                inter.remove();
+                continue;
+            }
+
             final Map<Category, List<Inter>> verdict = same ? confirmed
                     : ((kind.category == Category.DOT)
                             && isConfused(vectorSymbols, inter, kind, margin)) ? confused
@@ -280,6 +293,23 @@ public abstract class VectorChecker
 
         logger.debug("S#{} vector check: {} confirmed, {} removed", system.getId(), nConfirmed,
                 nRemoved);
+    }
+
+    //---------------//
+    // isFarFromDots //
+    //---------------//
+    /**
+     * Tell whether the PDF draws no dot at all around a recognized one.
+     */
+    private static boolean isFarFromDots (VectorSymbols vectorSymbols,
+                                          Inter dot,
+                                          Scale scale)
+    {
+        final Rectangle around = dot.getBounds();
+        final int reach = scale.toPixels(constants.maxDotOffset);
+        around.grow(reach, reach);
+
+        return vectorSymbols.intersected(Category.DOT, around).isEmpty();
     }
 
     //---------//
@@ -2014,6 +2044,10 @@ public abstract class VectorChecker
         private final Scale.Fraction centerMargin = new Scale.Fraction(
                 0.2,
                 "Margin around a symbol center to find the drawn symbol");
+
+        private final Scale.Fraction maxDotOffset = new Scale.Fraction(
+                0.5,
+                "Maximum distance from an augmentation dot read to the dot the PDF draws");
 
         private final Constant.Integer minDrawnSmallHeads = new Constant.Integer(
                 "heads",
