@@ -223,7 +223,8 @@ public class TieFinder
                 staff,
                 interline,
                 area,
-                signsBetween(left, right));
+                signsBetween(left, right),
+                constants.minHitLength.getValue());
         CubicCurve2D best = null;
         double bestScore = 0;
 
@@ -272,7 +273,7 @@ public class TieFinder
     /**
      * Report the relative height, from 0 at both ends to 1 at middle, of each column of an arc.
      */
-    private static double[] shapeOf (int width,
+    static double[] shapeOf (int width,
                                      int exponent)
     {
         final double[] shape = new double[width];
@@ -288,7 +289,7 @@ public class TieFinder
     //---------//
     // curveOf //
     //---------//
-    private static CubicCurve2D curveOf (double x1,
+    static CubicCurve2D curveOf (double x1,
                                          double y1,
                                          double x2,
                                          double y2,
@@ -409,7 +410,7 @@ public class TieFinder
      * The arcs tried between two heads share most of their pixels, so the state of each pixel is
      * computed just once.
      */
-    private static class Columns
+    static class Columns
     {
         private final ByteProcessor buffer;
 
@@ -433,14 +434,15 @@ public class TieFinder
                  Staff staff,
                  int interline,
                  Rectangle area,
-                 List<Rectangle> signs)
+                 List<Rectangle> signs,
+                 double minHitLength)
         {
             this.buffer = buffer;
             this.area = area;
             this.signs = signs;
             states = new State[area.width][area.height];
             maxThickness = (int) Math.rint(constants.maxThickness.getValue() * interline);
-            minHits = constants.minHitLength.getValue() * interline;
+            minHits = minHitLength * interline;
 
             final List<LineInfo> lines = staff.getLines();
             final Scale scale = staff.getSystem().getSheet().getScale();
@@ -506,8 +508,8 @@ public class TieFinder
             return (hits - (3.0 * misses)) / width;
         }
 
-        private State stateAt (int x,
-                               int row)
+        State stateAt (int x,
+                       int row)
         {
             final State[] column = states[x - area.x];
             final int index = row - area.y;
@@ -568,7 +570,7 @@ public class TieFinder
         }
     }
 
-    private static enum State
+    static enum State
     {
         INK,
         WHITE,
