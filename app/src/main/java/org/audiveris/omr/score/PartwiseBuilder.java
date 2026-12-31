@@ -922,6 +922,8 @@ public class PartwiseBuilder
                 if (!slurNumbers.containsValue(i)) {
                     if (slur.getExtension(RIGHT) != null) {
                         slurNumbers.put(slur.getExtension(RIGHT), i);
+                    } else if (slur.getPageExtension(RIGHT) != null) {
+                        slurNumbers.put(slur.getPageExtension(RIGHT), i);
                     } else {
                         slurNumbers.put(slur, i);
                     }

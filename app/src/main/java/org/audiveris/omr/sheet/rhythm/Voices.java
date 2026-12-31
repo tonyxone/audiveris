@@ -21,6 +21,7 @@
 // </editor-fold>
 package org.audiveris.omr.sheet.rhythm;
 
+import org.audiveris.omr.math.Rational;
 import org.audiveris.omr.score.LogicalPart;
 import org.audiveris.omr.score.Page;
 import org.audiveris.omr.score.PageNumber;
@@ -313,6 +314,76 @@ public abstract class Voices
         }
     }
 
+    //--------------------//
+    // discardPageOrphans //
+    //--------------------//
+    /**
+     * Discard the orphan slurs on both sides of a page turn that got no counterpart.
+     *
+     * @param prevSystem last system before page turn, perhaps null
+     * @param system     first system after page turn, perhaps null
+     */
+    private static void discardPageOrphans (SystemInfo prevSystem,
+                                            SystemInfo system)
+    {
+        if (prevSystem != null) {
+            for (Part part : prevSystem.getParts()) {
+                final List<SlurInter> orphans = part.getSlurs(SlurInter.isEndingOrphan);
+                orphans.removeIf(slur -> slur.getPageExtension(RIGHT) != null);
+                SlurInter.discardOrphans(orphans, RIGHT);
+            }
+        }
+
+        if (system != null) {
+            for (Part part : system.getParts()) {
+                final List<SlurInter> orphans = part.getSlurs(SlurInter.isBeginningOrphan);
+                orphans.removeIf(slur -> slur.getPageExtension(LEFT) != null);
+                SlurInter.discardOrphans(orphans, LEFT);
+            }
+        }
+    }
+
+    //---------//
+    // isFirst //
+    //---------//
+    /**
+     * Tell whether a head starts its measure. A chord with no known time is given a chance.
+     */
+    private static boolean isFirst (HeadInter head)
+    {
+        final Rational offset = head.getChord().getTimeOffset();
+
+        return (offset == null) || offset.equals(Rational.ZERO);
+    }
+
+    //--------//
+    // isLast //
+    //--------//
+    /**
+     * Tell whether a head is played in the last chord of its voice in measure. A chord with no
+     * known voice is given a chance.
+     */
+    private static boolean isLast (HeadInter head)
+    {
+        final AbstractChordInter chord = head.getChord();
+        final Voice voice = chord.getVoice();
+
+        if ((voice == null) || (voice.getLastChord() == chord)) {
+            return true;
+        }
+
+        // A shared head may be the last one in the other voice
+        final Inter mirror = head.getMirror();
+
+        if (mirror instanceof HeadInter other) {
+            final Voice otherVoice = other.getChord().getVoice();
+
+            return (otherVoice != null) && (otherVoice.getLastChord() == other.getChord());
+        }
+
+        return false;
+    }
+
     //-------------//
     // refineScore //
     //-------------//
@@ -343,6 +414,7 @@ public abstract class Voices
         for (Page page : score.getPages()) {
             final SheetStub stub = page.getSheet().getStub();
             if (!stubs.contains(stub)) {
+                discardPageOrphans(prevSystem, null);
                 prevSystem = null;
                 continue;
             }
@@ -356,14 +428,9 @@ public abstract class Voices
                         continue; // logical part not found in the first system of this page
                     }
 
-                    final List<SlurInter> orphans = part.getSlurs(SlurInter.isBeginningOrphan);
-
                     final Part precedingPart = prevSystem.getPartById(logicalPart.getId());
 
                     if (precedingPart != null) {
-                        final List<SlurInter> precOrphans = precedingPart.getSlurs(
-                                SlurInter.isEndingOrphan);
-
                         final Map<SlurInter, SlurInter> links = part.getCrossSlurLinks(
                                 precedingPart); // Links: Slur -> prevSlur
 
@@ -372,13 +439,17 @@ public abstract class Voices
                             final SlurInter slur = entry.getKey();
                             final SlurInter prevSlur = entry.getValue();
 
+                            slur.setPageExtension(LEFT, prevSlur);
+                            prevSlur.setPageExtension(RIGHT, slur);
                             slur.checkCrossTie(prevSlur);
-                        }
 
-                        // Purge orphans across pages
-                        orphans.removeAll(links.keySet());
-                        precOrphans.removeAll(links.values());
-                        SlurInter.discardOrphans(precOrphans, RIGHT);
+                            if (slur.isTie() && !(isLast(prevSlur.getHead(LEFT)) && isFirst(
+                                    slur.getHead(RIGHT)))) {
+                                // A phrase that starts and ends on the same pitch
+                                slur.setTie(false);
+                                prevSlur.setTie(false);
+                            }
+                        }
 
                         // Across pages within a score, use the links map
                         final SlurAdapter pageSlurAdapter = (SlurInter slur) -> links.get(slur);
@@ -392,13 +463,14 @@ public abstract class Voices
                             }
                         }
                     }
-
-                    SlurInter.discardOrphans(orphans, LEFT);
                 }
             }
 
+            discardPageOrphans(prevSystem, page.getFirstSystem());
             prevSystem = page.getLastSystem();
         }
+
+        discardPageOrphans(prevSystem, null);
 
         return modifs;
     }

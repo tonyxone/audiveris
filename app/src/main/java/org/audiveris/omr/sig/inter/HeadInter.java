@@ -410,6 +410,11 @@ public class HeadInter
                     // Use slur extension to look into previous system
                     SlurInter prevSlur = slur.getExtension(HorizontalSide.LEFT);
 
+                    if (prevSlur == null) {
+                        // Or into previous sheet
+                        prevSlur = slur.getPageExtension(HorizontalSide.LEFT);
+                    }
+
                     if (prevSlur != null) {
                         startHead = prevSlur.getHead(HorizontalSide.LEFT);
 
@@ -418,8 +423,6 @@ public class HeadInter
                             return startHead.getAlteration(fifths);
                         }
                     }
-
-                    // TODO: Here we should look in previous sheet/page...
                 }
             }
         }

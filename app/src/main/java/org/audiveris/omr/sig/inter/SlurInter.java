@@ -28,6 +28,7 @@ import org.audiveris.omr.glyph.Shape;
 import org.audiveris.omr.math.CubicUtil;
 import org.audiveris.omr.math.GeoOrder;
 import org.audiveris.omr.math.PointUtil;
+import org.audiveris.omr.score.Page;
 import org.audiveris.omr.sheet.Part;
 import org.audiveris.omr.sheet.Scale;
 import org.audiveris.omr.sheet.Sheet;
@@ -222,6 +223,13 @@ public class SlurInter
     /** Physical characteristics. */
     private SlurInfo info;
 
+    /**
+     * Counterpart slurs in previous / next sheet, if any.
+     * They cannot be persisted, and are set when pages are connected.
+     */
+    private final Map<HorizontalSide, SlurInter> pageExtensions = new EnumMap<>(
+            HorizontalSide.class);
+
     //~ Constructors -------------------------------------------------------------------------------
 
     /**
@@ -356,6 +364,37 @@ public class SlurInter
         logger.debug("{} --- {} deltaPitch:{} res:{}", prevSlur, this, deltaPitch, res);
 
         return res;
+    }
+
+    //-----------------//
+    // canStayAbnormal //
+    //-----------------//
+    /**
+     * {@inheritDoc}
+     * <p>
+     * A slur that runs over a page turn looks like an orphan until its counterpart in the other
+     * page is known, when the pages of the score get connected.
+     * It must not take the place of a better sign, such as an arpeggio.
+     */
+    @Override
+    public boolean canStayAbnormal ()
+    {
+        for (Inter other : sig.getCompetingInters(this)) {
+            if (!other.isRemoved() && (other.getGrade() > getGrade())) {
+                return false;
+            }
+        }
+
+        final SystemInfo system = sig.getSystem();
+        final Page page = system.getPage();
+
+        if (getHead(LEFT) == null) {
+            return (getHead(RIGHT) != null) && (system == page.getFirstSystem())
+                    && isBeginningOrphan.test(this);
+        }
+
+        return (getHead(RIGHT) == null) && (system == page.getLastSystem()) && isEndingOrphan.test(
+                this);
     }
 
     //---------------//
@@ -1052,6 +1091,35 @@ public class SlurInter
                                            Collection<Link> links)
     {
         return searchObsoletelinks(links, SlurHeadRelation.class);
+    }
+
+    //------------------//
+    // getPageExtension //
+    //------------------//
+    /**
+     * Report the counterpart slur in the previous / next sheet, if any.
+     *
+     * @param side the desired side
+     * @return the slur in the other sheet, or null
+     */
+    public SlurInter getPageExtension (HorizontalSide side)
+    {
+        return pageExtensions.get(side);
+    }
+
+    //------------------//
+    // setPageExtension //
+    //------------------//
+    /**
+     * Link the slur to its counterpart in the previous / next sheet.
+     *
+     * @param side  the provided side
+     * @param other the slur in the other sheet, perhaps null
+     */
+    public void setPageExtension (HorizontalSide side,
+                                  SlurInter other)
+    {
+        pageExtensions.put(side, other);
     }
 
     //--------------//
