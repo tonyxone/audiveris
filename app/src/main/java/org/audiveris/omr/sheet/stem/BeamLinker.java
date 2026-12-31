@@ -959,6 +959,49 @@ public class BeamLinker
             return stump;
         }
 
+        //------------------//
+        // getForeignLinker //
+        //------------------//
+        /**
+         * Report the vertical direction, if any, that leads to the chord of another staff.
+         * <p>
+         * When the stem of the beam is clear in one direction, a head of another staff that is
+         * reached in the other direction, past a large gap, has a stem of its own.
+         *
+         * @return the vertical linker to ignore, or null
+         */
+        private VLinker getForeignLinker ()
+        {
+            final VLinker top = vLinkers.get(TOP);
+            final VLinker bottom = vLinkers.get(BOTTOM);
+
+            if ((top == null) || (bottom == null)) {
+                return null;
+            }
+
+            final CLinker topHead = top.getFirstHead();
+            final CLinker bottomHead = bottom.getFirstHead();
+
+            if ((topHead == null) || (bottomHead == null)
+                    || (topHead.getSource().getStaff() == bottomHead.getSource().getStaff())) {
+                return null;
+            }
+
+            final int topGap = top.getGapBefore(topHead);
+            final int bottomGap = bottom.getGapBefore(bottomHead);
+            final int minGap = scale.toPixels(constants.minForeignGap);
+
+            if ((topGap == 0) && (bottomGap >= minGap)) {
+                return bottom;
+            }
+
+            if ((bottomGap == 0) && (topGap >= minGap)) {
+                return top;
+            }
+
+            return null;
+        }
+
         //----------//
         // isClosed //
         //----------//
@@ -994,8 +1037,10 @@ public class BeamLinker
                 return true;
             }
 
+            final VLinker foreign = getForeignLinker();
+
             for (VLinker vLinker : vLinkers.values()) {
-                if (!vLinker.sb.getTargetLinkers().isEmpty()) {
+                if ((vLinker != foreign) && !vLinker.sb.getTargetLinkers().isEmpty()) {
                     if (vLinker.link(stemProfile, linkProfile)) {
                         setLinked(true);
                     }
@@ -1891,6 +1936,32 @@ public class BeamLinker
                 return linked;
             }
 
+            //--------------//
+            // getFirstHead //
+            //--------------//
+            /**
+             * Report the first head linker met from the beam.
+             */
+            private CLinker getFirstHead ()
+            {
+                final List<CLinker> headLinkers = sb.getCLinkers(null);
+
+                return headLinkers.isEmpty() ? null : headLinkers.get(0);
+            }
+
+            //--------------//
+            // getGapBefore //
+            //--------------//
+            /**
+             * Report the height of the last gap before the provided head, 0 if none.
+             */
+            private int getGapBefore (CLinker cLinker)
+            {
+                final GapItem gap = sb.getLastGapBefore(sb.indexOf(cLinker));
+
+                return (gap == null) ? 0 : gap.contrib;
+            }
+
             //------//
             // link //
             //------//
@@ -2147,6 +2218,10 @@ public class BeamLinker
         private final Constant.Ratio maxCueBeamRatio = new Constant.Ratio(
                 0.88,
                 "Maximum thickness ratio of a standard beam that may bear small heads");
+
+        private final Scale.Fraction minForeignGap = new Scale.Fraction(
+                1.0,
+                "Minimum gap to the head of another staff, for a beam with a stem on the other side");
 
         private final Constant.Ratio minFilledHeadAdvantage = new Constant.Ratio(
                 0.3,
