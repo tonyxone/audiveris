@@ -227,7 +227,7 @@ public abstract class AbstractFlagInter
 
         // Look for stems nearby, using the highest (for up) or lowest (for down) third of height
         final boolean isFlagUp = FlagsUp.contains(shape) || SmallFlagsUp.contains(shape);
-        final boolean isSmall = shape.isSmallFlag();
+        final boolean isSmall = this instanceof SmallFlagInter;
         final int stemWidth = system.getSheet().getScale().getMaxStem();
         final Rectangle flagBox = getBounds();
         final int footHeight = (int) Math.rint(flagBox.height / 2.5);
@@ -353,6 +353,9 @@ public abstract class AbstractFlagInter
      * At this time note heads have already been validated (with their attached stem).
      * So, a flag is created only if it can be related to stems with consistent size head(s),
      * and if it is correctly located WRT note heads on the stem.
+     * <p>
+     * The flag of a grace note looks like a standard one, only smaller, and it is often taken for
+     * such: when no standard stem suits it, a stem of small heads is looked for.
      *
      * @param glyph       the flag glyph
      * @param shape       flag shape
@@ -374,9 +377,14 @@ public abstract class AbstractFlagInter
             return null;
         }
 
-        final AbstractFlagInter flag = shape.isSmallFlag() ? new SmallFlagInter(glyph, shape, grade)
+        AbstractFlagInter flag = shape.isSmallFlag() ? new SmallFlagInter(glyph, shape, grade)
                 : new FlagInter(glyph, shape, grade);
-        final Link link = flag.lookupLink(systemStems, system.getProfile());
+        Link link = flag.lookupLink(systemStems, system.getProfile());
+
+        if ((link == null) && !shape.isSmallFlag()) {
+            flag = new SmallFlagInter(glyph, smallFlagOf(shape), grade);
+            link = flag.lookupLink(systemStems, system.getProfile());
+        }
 
         if (link != null) {
             system.getSig().addVertex(flag);
@@ -411,6 +419,24 @@ public abstract class AbstractFlagInter
                 logger.error("Illegal flag shape: {}", shape);
                 yield 0;
             }
+        };
+    }
+
+    //-------------//
+    // smallFlagOf //
+    //-------------//
+    /**
+     * Report the shape for the flag of a small note, which exists for a single flag only.
+     *
+     * @param shape shape of a standard flag
+     * @return the small shape if any, otherwise the provided shape
+     */
+    private static Shape smallFlagOf (Shape shape)
+    {
+        return switch (shape) {
+            case FLAG_1 -> Shape.SMALL_FLAG;
+            case FLAG_1_DOWN -> Shape.SMALL_FLAG_DOWN;
+            default -> shape;
         };
     }
 
