@@ -27,6 +27,7 @@ import org.audiveris.omr.score.Page;
 import org.audiveris.omr.sheet.PartBarline;
 import org.audiveris.omr.sheet.Sheet;
 import org.audiveris.omr.sheet.SystemInfo;
+import org.audiveris.omr.sheet.curve.TieFinder;
 import org.audiveris.omr.sheet.vector.VectorChecker;
 import org.audiveris.omr.sheet.rhythm.Measure;
 import org.audiveris.omr.sheet.rhythm.MeasureFiller;
@@ -157,6 +158,10 @@ public class LinksStep
         new SigReducer(system, true).reduceLinks();
 
         mergeStacksOfRemovedBarlines(system);
+
+        // Ties hidden by staff lines
+        watch.start("TieFinder");
+        new TieFinder(system).process();
 
         // Aggregate tremolos whenever needed
         TremoloInter.aggregate(system);

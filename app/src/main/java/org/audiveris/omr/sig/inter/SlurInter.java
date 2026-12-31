@@ -244,6 +244,22 @@ public class SlurInter
     }
 
     /**
+     * Creates a new <code>SlurInter</code> object with no underlying glyph.
+     *
+     * @param curve the slur curve
+     * @param above true for a slur above notes, false for a slur below notes
+     * @param grade inter grade
+     */
+    public SlurInter (CubicCurve2D curve,
+                      boolean above,
+                      Double grade)
+    {
+        this(above, grade);
+        this.curve = curve;
+        this.above = above;
+    }
+
+    /**
      * Creates a new <code>SlurInter</code> object.
      *
      * @param info    the underlying slur information
