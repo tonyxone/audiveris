@@ -49,6 +49,7 @@ import org.audiveris.omr.sheet.grid.LineInfo;
 import org.audiveris.omr.sheet.vector.VectorChecker;
 import org.audiveris.omr.sheet.vector.VectorSymbols;
 import org.audiveris.omr.sig.SIGraph;
+import org.audiveris.omr.sig.inter.AbstractFlagInter;
 import org.audiveris.omr.sig.inter.ClefInter;
 import org.audiveris.omr.sig.inter.DynamicsInter;
 import org.audiveris.omr.sig.inter.FermataInter;
@@ -749,7 +750,7 @@ public class SymbolsBuilder
             final Rectangle box = glyph.getBounds();
             final double area = box.getWidth() * box.getHeight();
 
-            if (system.getSig().inters(FlagInter.class).stream().anyMatch(f -> {
+            if (system.getSig().inters(AbstractFlagInter.class).stream().anyMatch(f -> {
                 final Rectangle common = f.getBounds().intersection(box);
 
                 return !common.isEmpty() && ((common.getWidth() * common.getHeight()) >= (area
@@ -1561,7 +1562,7 @@ public class SymbolsBuilder
 
         final Rectangle box = glyph.getBounds();
 
-        for (Inter flag : system.getSig().inters(FlagInter.class)) {
+        for (Inter flag : system.getSig().inters(AbstractFlagInter.class)) {
             if (flag.getBounds().intersects(box)) {
                 return true;
             }
