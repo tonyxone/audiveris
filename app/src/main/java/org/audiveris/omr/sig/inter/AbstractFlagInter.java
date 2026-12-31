@@ -33,6 +33,7 @@ import org.audiveris.omr.sheet.Scale;
 import org.audiveris.omr.sheet.Sheet;
 import org.audiveris.omr.sheet.SystemInfo;
 import org.audiveris.omr.sheet.rhythm.Voice;
+import org.audiveris.omr.sig.relation.BeamStemRelation;
 import org.audiveris.omr.sig.relation.FlagStemRelation;
 import org.audiveris.omr.sig.relation.Link;
 import org.audiveris.omr.sig.relation.Relation;
@@ -379,6 +380,11 @@ public abstract class AbstractFlagInter
         final Link link = flag.lookupLink(systemStems, system.getProfile());
 
         if (link != null) {
+            // The stem of a beamed chord has no flag: this is a slur close to the beam
+            if (system.getSig().hasRelation(link.partner, BeamStemRelation.class)) {
+                return null;
+            }
+
             system.getSig().addVertex(flag);
             link.applyTo(flag);
 
