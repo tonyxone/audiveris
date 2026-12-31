@@ -318,6 +318,7 @@ public class HeadLinker
         boolean linked = false;
         boolean linkedNow = false; // Linked by this very call
         boolean undef = false;
+        boolean usual = false; // Linked by this very call on a usual corner
 
         for (HorizontalSide hSide : HorizontalSide.values()) {
             final SLinker sLinker = sLinkers.get(hSide);
@@ -352,6 +353,7 @@ public class HeadLinker
                     if (clTop.link(stemProfile, linkProfile, append)) {
                         logger.debug("{} linked", clTop);
                         linked = linkedNow = true;
+                        usual |= hSide == HorizontalSide.RIGHT;
                     }
                 } else {
                     // Here, there seems to be potential connections on both vertical sides.
@@ -383,13 +385,13 @@ public class HeadLinker
                         case LEFT -> {
                             if (clBot.link(stemProfile, linkProfile, append)) {
                                 logger.debug("{} linked", clBot);
-                                linked = linkedNow = true;
+                                linked = linkedNow = usual = true;
                             }
                         }
                         case RIGHT -> {
                             if (clTop.link(stemProfile, linkProfile, append)) {
                                 logger.debug("{} linked", clTop);
-                                linked = linkedNow = true;
+                                linked = linkedNow = usual = true;
                             }
                         }
                     }
@@ -398,6 +400,7 @@ public class HeadLinker
                 if (clBot.link(stemProfile, linkProfile, append)) {
                     logger.debug("{} linked", clBot);
                     linked = linkedNow = true;
+                    usual |= hSide == HorizontalSide.LEFT;
                 }
             }
         }
@@ -422,6 +425,10 @@ public class HeadLinker
                 return false;
             }
         } else {
+            if (linkedNow && !usual && !undef && !append) {
+                retryUsualCorner(stemProfile, linkProfile);
+            }
+
             // Close linked SLinker, except for this starting head
             for (SLinker sLinker : sLinkers.values()) {
                 if (sLinker.isLinked()) {
@@ -456,6 +463,52 @@ public class HeadLinker
             }
 
             return true;
+        }
+    }
+
+    //------------------//
+    // retryUsualCorner //
+    //------------------//
+    /**
+     * If a rather good head got linked on an unusual corner only (top left or bottom right), try
+     * again the usual corner on the other side, with higher profiles, when a stem seed is there.
+     * <p>
+     * The edge of a flag may look like a stem on the unusual side. That link is cut later, when the
+     * head is found at the end of the stem, and the head would be left with no stem at all.
+     * <p>
+     * This does not apply to a head met along the stem of its chord (undefined side): that stem
+     * is linked later, from the chord end.
+     *
+     * @param stemProfile the profile level already tried
+     * @param linkProfile global profile for links
+     */
+    private void retryUsualCorner (int stemProfile,
+                                   int linkProfile)
+    {
+        if (!isRatherGood(head)) {
+            return;
+        }
+
+        CLinker usual = null;
+
+        for (HorizontalSide hSide : HorizontalSide.values()) {
+            final SLinker sLinker = sLinkers.get(hSide);
+            final CLinker cl = sLinker.getCornerLinker(
+                    (hSide == HorizontalSide.LEFT) ? BOTTOM : TOP);
+
+            if (!sLinker.isLinked() && (cl.stump != null) && cl.stump.isVerticalSeed()) {
+                usual = cl;
+            }
+        }
+
+        for (int p = stemProfile + 1; (usual != null) && (p <= Profiles.RATHER_GOOD_HEAD); p++) {
+            if (usual.canLink(p, false) && usual.link(p, linkProfile, false)) {
+                if (head.isVip()) {
+                    logger.info("VIP {} linked at last with profile {}", usual, p);
+                }
+
+                return;
+            }
         }
     }
 
