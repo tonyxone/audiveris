@@ -323,28 +323,14 @@ public class StemsRetriever
         for (Inter hInter : systemHeads) {
             if (ShapeSet.StemHeads.contains(hInter.getShape())) {
                 if (!sig.hasRelation(hInter, HeadStemRelation.class)) {
-                    final Set<HorizontalSide> hSides = undefs.get(hInter);
+                    final HeadInter head = (HeadInter) hInter;
                     boolean linked = false;
 
-                    if (hSides != null) {
-                        final HeadInter head = (HeadInter) hInter;
-                        final Point headCenter = head.getCenter();
+                    for (SLinker sLinker : head.getLinker().getSLinkers().values()) {
+                        if (joinBuiltStem(head, sLinker)) {
+                            linked = true;
 
-                        for (HorizontalSide hSide : hSides) {
-                            final SLinker sl = head.getLinker().getSLinkers().get(hSide);
-                            logger.debug("{} undef  {}", head, sl);
-                            // TODO: fix this?
-                            //
-                            // // If we have a VERTICAL_SEED on side, try a stem link
-                            // final Glyph stump = sl.getStump();
-                            //
-                            // if (stump != null && stump.isVerticalSeed()) {
-                            //     final Point stumpCenter = stump.getCenter();
-                            //     final VerticalSide vSide = stumpCenter.y < headCenter.y
-                            //             ? TOP : BOTTOM;
-                            //     final CLinker cl = sl.getCornerLinker(vSide);
-                            //     linked |= cl.link(0, 0, true);
-                            // }
+                            break;
                         }
                     }
 
@@ -354,6 +340,85 @@ public class StemsRetriever
                 }
             }
         }
+    }
+
+    //---------------//
+    // joinBuiltStem //
+    //---------------//
+    /**
+     * Try to link a good head left with no stem to the stem that the other heads of its chord
+     * have built.
+     * <p>
+     * In a chord with a second, this happens to the head across the stem. Seen from it, the stem
+     * runs both ways: it gets no link of its own when both neighboring heads got linked before
+     * it, as the half notes of the second page of Golden Hour, or only the usual direction was
+     * tried, as in the second page of Reminiscence.
+     *
+     * @param head    the head with no stem
+     * @param sLinker the head side to try
+     * @return true if linked
+     */
+    private boolean joinBuiltStem (HeadInter head,
+                                   SLinker sLinker)
+    {
+        if (head.getGrade() < constants.minJoiningHeadGrade.getValue()) {
+            return false;
+        }
+
+        final Point center = head.getCenter();
+        final Rectangle box = head.getBounds();
+        box.grow(scale.getInterline() / 2, 0);
+
+        final double minDy = constants.minJoiningHeadDy.getValue() * scale.getInterline();
+
+        for (Inter inter : sig.inters(StemInter.class)) {
+            final StemInter stem = (StemInter) inter;
+
+            if (stem.isRemoved() || !stem.getBounds().intersects(box)) {
+                continue;
+            }
+
+            // The stem must belong to heads of the same shape that leave room for this one
+            boolean sameShape = false;
+            boolean free = true;
+
+            for (Relation rel : sig.getRelations(stem, HeadStemRelation.class)) {
+                final HeadInter other = (HeadInter) sig.getOppositeInter(stem, rel);
+                sameShape |= other.getShape() == head.getShape();
+
+                if ((((HeadStemRelation) rel).getHeadSide() == sLinker.getHorizontalSide())
+                        && (Math.abs(other.getCenter().y - center.y) < minDy)
+                        && (other.getGrade() >= head.getGrade())) {
+                    free = false;
+                }
+            }
+
+            if (!sameShape || !free) {
+                continue;
+            }
+
+            final Line2D median = stem.getMedian();
+            final VerticalSide toTail = ((center.y - median.getY1()) > (median.getY2() - center.y))
+                    ? VerticalSide.TOP
+                    : VerticalSide.BOTTOM;
+            final HeadStemRelation relation = sLinker.getCornerLinker(toTail).checkStemRelation(
+                    median,
+                    system.getProfile());
+
+            if ((relation != null) && (relation.getHeadSide() == sLinker.getHorizontalSide())) {
+                relation.setConsistency(head, stem);
+                sig.addEdge(head, stem, relation);
+                sLinker.setLinked(true);
+
+                if (head.isVip()) {
+                    logger.info("VIP {} joined {}", head, stem);
+                }
+
+                return true;
+            }
+        }
+
+        return false;
     }
 
     //---------------//
@@ -890,6 +955,14 @@ public class StemsRetriever
     private static class Constants
             extends ConstantSet
     {
+        private final Constant.Ratio minJoiningHeadGrade = new Constant.Ratio(
+                0.5,
+                "Minimum grade for a head with no stem to join the stem of its chord");
+
+        private final Constant.Ratio minJoiningHeadDy = new Constant.Ratio(
+                0.75,
+                "Minimum distance, in interlines, to a better head on the same side of the stem");
+
         private final Constant.Boolean printWatch = new Constant.Boolean(
                 false,
                 "Should we print out the stop watch?");
