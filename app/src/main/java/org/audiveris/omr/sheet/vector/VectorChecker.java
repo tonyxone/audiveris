@@ -1454,6 +1454,7 @@ public abstract class VectorChecker
         removeVoidGhosts(system);
         moveHeadsOntoDrawn(system);
         preferDrawnPitches(system);
+        addMissedHeads(system);
     }
 
     //--------------------//
@@ -1554,6 +1555,173 @@ public abstract class VectorChecker
             logger.debug("{} moved onto drawn head at {}", head, box);
             head.setBounds(box);
         }
+    }
+
+    //----------------//
+    // addMissedHeads //
+    //----------------//
+    /**
+     * On a page of a known font, read the heads that are drawn and that no head of their
+     * kind and size was read on.
+     * <p>
+     * The whole notes of a tremolo have ledgers so close to its strokes that these ledgers are
+     * not found, nor the heads on them (Sakamoto's Merry Christmas Mr. Lawrence, page 5).
+     * <p>
+     * A head off its staff must come with its ledgers, otherwise it belongs to a text, such as
+     * a tempo mark. This is done only where most drawn heads are read right on.
+     *
+     * @param system the system to process
+     */
+    private static void addMissedHeads (SystemInfo system)
+    {
+        final Sheet sheet = system.getSheet();
+        final VectorSymbols vectorSymbols = VectorSymbols.of(sheet);
+
+        if (vectorSymbols.isEmpty() || !vectorSymbols.isKnownFont()) {
+            return;
+        }
+
+        final double margin = sheet.getScale().toPixelsDouble(constants.centerMargin);
+        final List<Inter> heads = system.getSig().inters(HeadInter.class);
+        final List<Symbol> missed = new ArrayList<>();
+        final boolean drawsSmallHeads = drawsSmallHeads(vectorSymbols, sheet);
+        int nDrawn = 0;
+
+        for (Symbol symbol : vectorSymbols.intersected(Category.HEAD, system.getBounds())) {
+            final Rectangle2D b = symbol.bounds();
+
+            if ((symbol.small() && !drawsSmallHeads) || !system.getArea().contains(
+                    b.getCenterX(),
+                    b.getCenterY())) {
+                continue;
+            }
+
+            nDrawn++;
+
+            if (!isReadOn(symbol, heads, margin)) {
+                missed.add(symbol);
+            }
+        }
+
+        if ((nDrawn - missed.size()) < (constants.minAgreement.getValue() * nDrawn)) {
+            return;
+        }
+
+        final ByteProcessor buffer = sheet.getPicture().getSource(Picture.SourceKey.BINARY);
+
+        for (Symbol symbol : missed) {
+            final Shape shape = headShape(symbol);
+            final Staff staff = staffOf(symbol, system, buffer);
+
+            if ((shape == null) || (staff == null)) {
+                continue;
+            }
+
+            final Rectangle2D b = symbol.bounds();
+            final double pitch = Math.rint(
+                    staff.pitchPositionOf(new Point2D.Double(b.getCenterX(), b.getCenterY())));
+            final HeadInter head = new HeadInter(
+                    b.getBounds(),
+                    shape,
+                    constants.drawnHeadGrade.getValue(),
+                    staff,
+                    pitch);
+            final Template template = TemplateFactory.getInstance().getCatalog(
+                    sheet.getStub().getMusicFamily(),
+                    staff.getHeadPointSize()).getTemplate(shape);
+
+            if (head.retrieveGlyph(template, buffer) != null) {
+                system.getSig().addVertex(head);
+                logger.debug("{} read from its drawn head", head);
+            }
+        }
+    }
+
+    //-----------//
+    // headShape //
+    //-----------//
+    private static Shape headShape (Symbol symbol)
+    {
+        final boolean small = symbol.small();
+
+        return switch (symbol.kind()) {
+            case HEAD_BLACK -> small ? Shape.NOTEHEAD_BLACK_SMALL : Shape.NOTEHEAD_BLACK;
+            case HEAD_VOID -> small ? Shape.NOTEHEAD_VOID_SMALL : Shape.NOTEHEAD_VOID;
+            case HEAD_WHOLE -> small ? Shape.WHOLE_NOTE_SMALL : Shape.WHOLE_NOTE;
+            case HEAD_BREVE -> small ? Shape.BREVE_SMALL : Shape.BREVE;
+            default -> null;
+        };
+    }
+
+    //---------//
+    // staffOf //
+    //---------//
+    /**
+     * Report the closest staff of a drawn head, for which every ledger needed is there.
+     *
+     * @param symbol the drawn head
+     * @param system the containing system
+     * @param buffer the binary image
+     * @return the staff, or null if none
+     */
+    private static Staff staffOf (Symbol symbol,
+                                  SystemInfo system,
+                                  ByteProcessor buffer)
+    {
+        final Rectangle2D b = symbol.bounds();
+        final Point2D center = new Point2D.Double(b.getCenterX(), b.getCenterY());
+        final List<Staff> staves = new ArrayList<>(system.getStaves());
+        staves.sort(Comparator.comparingDouble(st -> Math.abs(st.pitchPositionOf(center))));
+
+        for (Staff staff : staves) {
+            if (staff.isTablature() || (staff.getLineCount() != 5)) {
+                continue;
+            }
+
+            final int pitch = (int) Math.rint(staff.pitchPositionOf(center));
+            final int dir = (pitch < 0) ? -1 : 1;
+            boolean ok = true;
+
+            for (int p = 6; ok && (p <= Math.abs(pitch)); p += 2) {
+                ok = hasLedger(b, staff, dir * p, buffer);
+            }
+
+            if (ok) {
+                return staff;
+            }
+        }
+
+        return null;
+    }
+
+    //-----------//
+    // hasLedger //
+    //-----------//
+    /**
+     * Tell whether a ledger sticks out of a head, on either side of it.
+     */
+    private static boolean hasLedger (Rectangle2D head,
+                                      Staff staff,
+                                      int pitch,
+                                      ByteProcessor buffer)
+    {
+        final Scale scale = staff.getSystem().getSheet().getScale();
+        final double dx = scale.toPixelsDouble(constants.ledgerSideMargin);
+        final int dy = scale.toPixels(constants.centerMargin);
+
+        for (double x : new double[] { head.getMinX() - dx, head.getMaxX() + dx }) {
+            final int col = (int) Math.rint(x);
+            final int row = (int) Math.rint(staff.pitchToOrdinate(x, pitch));
+
+            for (int y = Math.max(0, row - dy); y <= (row + dy); y++) {
+                if ((col >= 0) && (col < buffer.getWidth()) && (y < buffer.getHeight())
+                        && (buffer.get(col, y) == 0)) {
+                    return true;
+                }
+            }
+        }
+
+        return false;
     }
 
     //----------//
@@ -2023,6 +2191,14 @@ public abstract class VectorChecker
         private final Scale.Fraction maxHeadShift = new Scale.Fraction(
                 0.75,
                 "Maximum vertical offset of a head read off a drawn head, to be moved onto it");
+
+        private final Constant.Ratio drawnHeadGrade = new Constant.Ratio(
+                0.75,
+                "Grade of a head read from the drawn head only");
+
+        private final Scale.Fraction ledgerSideMargin = new Scale.Fraction(
+                0.12,
+                "Distance off a head where its ledgers are looked for");
 
         private final Constant.Integer twinMargin = new Constant.Integer(
                 "pixels",
