@@ -1251,6 +1251,10 @@ public class StemsRetriever
 
         final int minStemTailLg;
 
+        final int minSmallStemTailLg;
+
+        final double minShortStemHeadGrade;
+
         final int bestStemTailLg;
 
         final int minLinkerLength;
@@ -1311,6 +1315,8 @@ public class StemsRetriever
             minChunkWeight = scale.getStemThickness(); // Not too stupid...
 
             minStemTailLg = scale.toPixels(StemInter.minTailLength());
+            minSmallStemTailLg = scale.toPixels(StemInter.minSmallTailLength());
+            minShortStemHeadGrade = StemInter.minShortStemHeadGrade();
             bestStemTailLg = scale.toPixels(StemInter.bestTailLength());
 
             minLinkerLength = scale.toPixels(constants.minLinkerLength);

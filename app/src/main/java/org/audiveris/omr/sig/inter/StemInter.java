@@ -1007,6 +1007,22 @@ public class StemInter
         return AbstractInter.getMinGrade();
     }
 
+    //-----------------------//
+    // minShortStemHeadGrade //
+    //-----------------------//
+    public static double minShortStemHeadGrade ()
+    {
+        return constants.minShortStemHeadGrade.getValue();
+    }
+
+    //--------------------//
+    // minSmallTailLength //
+    //--------------------//
+    public static Scale.Fraction minSmallTailLength ()
+    {
+        return constants.minSmallTailLength;
+    }
+
     //---------------//
     // minTailLength //
     //---------------//
@@ -1039,6 +1055,14 @@ public class StemInter
         private final Scale.Fraction minTailLength = new Scale.Fraction(
                 1.75,
                 "Minimum stem tail length (after last head)");
+
+        private final Scale.Fraction minSmallTailLength = new Scale.Fraction(
+                1.3,
+                "Minimum stem tail length for small (cue or grace) heads");
+
+        private final Constant.Ratio minShortStemHeadGrade = new Constant.Ratio(
+                0.65,
+                "Minimum grade of a small head to accept a short stem");
 
         private final Scale.Fraction bestTailLength = new Scale.Fraction(
                 2.5,

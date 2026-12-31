@@ -1663,7 +1663,13 @@ public class HeadLinker
                     logger.info("VIP {} link", this);
                 }
 
-                final double yHard = refPt.getY() + yDir * params.minStemTailLg;
+                // The stems of small notes are shorter, but the head must be a clear one:
+                // on a scan, fingerings, rests and naturals look like poor small heads
+                final int minTailLg = head.getShape().isSmallHead()
+                        && (head.getGrade() >= params.minShortStemHeadGrade)
+                                ? params.minSmallStemTailLg
+                                : params.minStemTailLg;
+                final double yHard = refPt.getY() + yDir * minTailLg;
                 final double ySoft = refPt.getY() + yDir * params.bestStemTailLg;
                 final Map<StemLinker, Relation> relations = new LinkedHashMap<>();
                 final Set<Glyph> glyphs = new LinkedHashSet<>();
