@@ -1330,6 +1330,14 @@ public class BeamsBuilder
             return false;
         }
 
+        if (crossesHead(median, height, endPt, extPt)) {
+            if (logging) {
+                logger.info("VIP {} would be extended through a head", beam);
+            }
+
+            return false;
+        }
+
         // Resulting median
         final Line2D newMedian;
 
@@ -1385,6 +1393,64 @@ public class BeamsBuilder
 
             return false;
         }
+    }
+
+    //-------------//
+    // crossesHead //
+    //-------------//
+    /**
+     * Tell whether the extension of a beam goes through a note head rather than along a beam.
+     * <p>
+     * The head of a note just before a beam, at the height of this beam, holds enough ink to
+     * look like the missing end of the beam. But over some abscissae in sequence, its ink is much
+     * thicker than the beam, and not taller than a head.
+     *
+     * @param median the median line of the beam
+     * @param height the beam height
+     * @param endPt  the current end of the beam
+     * @param extPt  the targeted extension point
+     * @return true if a head is found on the way
+     */
+    private boolean crossesHead (Line2D median,
+                                 double height,
+                                 Point2D endPt,
+                                 Point2D extPt)
+    {
+        final Scale scale = sheet.getScale();
+        final double minRun = constants.minHeadThicknessRatio.getValue() * height;
+        final double maxRun = scale.toPixelsDouble(constants.maxHeadHeight);
+        final int minLength = scale.toPixels(constants.minHeadLength);
+        final int x1 = Math.max(0, (int) Math.rint(Math.min(endPt.getX(), extPt.getX())));
+        final int x2 = Math.min(
+                pixelFilter.getWidth() - 1,
+                (int) Math.rint(Math.max(endPt.getX(), extPt.getX())));
+        int length = 0;
+
+        for (int x = x1; x <= x2; x++) {
+            final int y = (int) Math.rint(LineUtil.yAtX(median, x));
+            int run = 0;
+
+            if ((y >= 0) && (y < pixelFilter.getHeight()) && (pixelFilter.get(x, y) == 0)) {
+                run = 1;
+
+                for (int yy = y - 1; (yy >= 0) && (pixelFilter.get(x, yy) == 0); yy--) {
+                    run++;
+                }
+
+                for (int yy = y + 1; (yy < pixelFilter.getHeight())
+                        && (pixelFilter.get(x, yy) == 0); yy++) {
+                    run++;
+                }
+            }
+
+            length = ((run >= minRun) && (run <= maxRun)) ? length + 1 : 0;
+
+            if (length >= minLength) {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     //--------------//
@@ -2115,6 +2181,18 @@ public class BeamsBuilder
         private final Constant.Ratio minCoreBlackRatio = new Constant.Ratio(
                 0.7,
                 "Minimum ratio of black pixels inside beam");
+
+        private final Constant.Ratio minHeadThicknessRatio = new Constant.Ratio(
+                1.5,
+                "Minimum thickness, as ratio of beam height, of a head crossed by an extension");
+
+        private final Scale.Fraction maxHeadHeight = new Scale.Fraction(
+                1.2,
+                "Maximum height of a head crossed by an extension");
+
+        private final Scale.Fraction minHeadLength = new Scale.Fraction(
+                0.5,
+                "Minimum length of a head crossed by an extension");
 
         private final Constant.Ratio minExtBlackRatio = new Constant.Ratio(
                 0.6,
