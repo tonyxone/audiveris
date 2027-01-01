@@ -33,10 +33,13 @@ import org.audiveris.omr.glyph.dynamic.StickFactory;
 import org.audiveris.omr.glyph.dynamic.StraightFilament;
 import org.audiveris.omr.image.ImageUtil;
 import org.audiveris.omr.lag.Section;
+import org.audiveris.omr.math.BasicLine;
 import org.audiveris.omr.math.GeoUtil;
 import org.audiveris.omr.math.PointsCollector;
 import org.audiveris.omr.run.Orientation;
 import static org.audiveris.omr.run.Orientation.VERTICAL;
+import org.audiveris.omr.run.RunTable;
+import org.audiveris.omr.run.RunTableFactory;
 import org.audiveris.omr.sheet.Profiles;
 import org.audiveris.omr.sheet.Scale;
 import org.audiveris.omr.sheet.Sheet;
@@ -49,6 +52,7 @@ import org.audiveris.omr.sheet.stem.StemItem.GapItem;
 import org.audiveris.omr.sheet.stem.StemItem.GlyphItem;
 import org.audiveris.omr.sheet.stem.StemItem.HalfLinkerItem;
 import org.audiveris.omr.sheet.stem.StemItem.LinkerItem;
+import org.audiveris.omr.sheet.vector.VectorSymbols;
 import org.audiveris.omr.sig.GradeImpacts;
 import org.audiveris.omr.sig.inter.HeadInter;
 import org.audiveris.omr.sig.inter.Inter;
@@ -61,6 +65,8 @@ import org.audiveris.omr.ui.util.UIUtil;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
+import ij.process.ByteProcessor;
+
 import java.awt.AlphaComposite;
 import java.awt.Color;
 import java.awt.Graphics2D;
@@ -72,6 +78,7 @@ import java.awt.geom.Line2D;
 import java.awt.geom.Point2D;
 import java.awt.image.BufferedImage;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Collection;
 import java.util.Collections;
 import java.util.HashMap;
@@ -217,6 +224,7 @@ public class StemBuilder
     {
         Glyph stemGlyph = (glyphs.size() == 1) ? glyphs.iterator().next()
                 : GlyphFactory.buildGlyph(glyphs);
+        stemGlyph = trimForeignStroke(stemGlyph);
         stemGlyph = system.getSheet().getGlyphIndex().registerOriginal(stemGlyph);
 
         if (stemGlyph.isVip()) {
@@ -1280,6 +1288,133 @@ public class StemBuilder
                 '}').toString();
     }
 
+    //-------------------//
+    // trimForeignStroke //
+    //-------------------//
+    /**
+     * Remove from a stem glyph the stroke of another sign.
+     * <p>
+     * On a scan, the right bar of a natural or sharp may stand one pixel away from the stem of its
+     * note, and the glyph of the stem then holds both. The bar would be erased with the stem, and
+     * the accidental not read (Chopin's Ballade op. 23, page 10).
+     * <p>
+     * There is white between the two strokes in most rows. Without it, the ink beside the stem is
+     * rather the edge of its heads, and is left.
+     *
+     * @param glyph the stem glyph
+     * @return the glyph without any foreign stroke, or the same glyph if it has none
+     */
+    private Glyph trimForeignStroke (Glyph glyph)
+    {
+        if (!VectorSymbols.of(system.getSheet()).isEmpty()) {
+            return glyph;
+        }
+
+        final Scale scale = system.getSheet().getScale();
+        final ByteProcessor pixels = glyph.getBuffer();
+        final int width = pixels.getWidth();
+        final int height = pixels.getHeight();
+        final int[] lefts = new int[height];
+        final int[] widths = new int[height];
+
+        for (int y = 0; y < height; y++) {
+            int left = 0;
+            int right = width - 1;
+
+            while ((left < width) && (pixels.get(left, y) != 0)) {
+                left++;
+            }
+
+            while ((right > left) && (pixels.get(right, y) != 0)) {
+                right--;
+            }
+
+            lefts[y] = left;
+            widths[y] = (left < width) ? ((right - left) + 1) : 0;
+        }
+
+        final int[] sorted = widths.clone();
+        Arrays.sort(sorted);
+
+        // Thickness of the stem, and its line where nothing is beside it
+        final int thickness = sorted[height / 2];
+        final int minWide = thickness + Math.max(
+                2,
+                scale.toPixels(constants.minForeignStrokeWidth));
+        final BasicLine line = new BasicLine();
+        int split = 0; // Number of rows with two strokes
+        int first = height; // First row with two strokes
+        int last = -1; // Last row with two strokes
+
+        for (int y = 0; y < height; y++) {
+            if (widths[y] >= minWide) {
+                for (int x = lefts[y] + 1; x < ((lefts[y] + widths[y]) - 1); x++) {
+                    if (pixels.get(x, y) != 0) {
+                        split++;
+                        first = Math.min(first, y);
+                        last = y;
+
+                        break;
+                    }
+                }
+            } else if ((widths[y] > 0) && (widths[y] <= (thickness + 1))) {
+                line.includePoint(lefts[y] + ((widths[y] - 1) / 2.0), y);
+            }
+        }
+
+        if ((split < scale.toPixels(constants.minForeignStrokeLength))
+                || ((2 * split) < ((last - first) + 1)) // Mostly edges of heads
+                || (line.getNumberOfPoints() < 2)) {
+            return glyph;
+        }
+
+        // All that is left must be on one line: two strokes one above the other are not a stem and
+        // the stroke of another sign (Chopin's prelude op. 28 no. 15, page 4)
+        for (int y = 0; y < height; y++) {
+            if ((widths[y] > 0) && (widths[y] <= (thickness + 1)) && (Math.abs(
+                    (lefts[y] + ((widths[y] - 1) / 2.0)) - line.xAtY((double) y)) > (thickness
+                            / 2.0))) {
+                return glyph;
+            }
+        }
+
+        for (int y = first; y <= last; y++) {
+            if (widths[y] >= minWide) {
+                final double center = line.xAtY((double) y);
+
+                for (int x = 0; x < width; x++) {
+                    if (Math.abs(x - center) > ((thickness + 1) / 2.0)) {
+                        pixels.set(x, y, 255);
+                    }
+                }
+            }
+        }
+
+        // Trim the sides left empty
+        int left = width;
+        int right = -1;
+
+        for (int x = 0; x < width; x++) {
+            for (int y = 0; y < height; y++) {
+                if (pixels.get(x, y) == 0) {
+                    left = Math.min(left, x);
+                    right = x;
+                }
+            }
+        }
+
+        if (right < left) {
+            return glyph;
+        }
+
+        pixels.setRoi(left, 0, (right - left) + 1, height);
+
+        final RunTable table = new RunTableFactory(VERTICAL).createTable(
+                (ByteProcessor) pixels.crop());
+
+        return new Glyph(glyph.getLeft() + left, glyph.getTop(), table);
+    }
+
     //---------------//
     // trimWideChunk //
     //---------------//
@@ -1426,6 +1561,14 @@ public class StemBuilder
         private final Constant.Ratio displayZoom = new Constant.Ratio(
                 20,
                 "(debug) Zoom applied on a connection image");
+
+        private final Scale.Fraction minForeignStrokeWidth = new Scale.Fraction(
+                0.15,
+                "Minimum width of a stroke of another sign within a stem glyph");
+
+        private final Scale.Fraction minForeignStrokeLength = new Scale.Fraction(
+                1.0,
+                "Minimum length of a stroke of another sign within a stem glyph");
 
         private final Scale.Fraction maxBeamYGap = new Scale.Fraction(
                 0.6,
