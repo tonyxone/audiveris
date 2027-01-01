@@ -34,6 +34,7 @@ import org.audiveris.omr.math.GeoUtil;
 import org.audiveris.omr.run.Orientation;
 import org.audiveris.omr.run.RunTable;
 import org.audiveris.omr.run.RunTableFactory;
+import org.audiveris.omr.sheet.Part;
 import org.audiveris.omr.sheet.Picture;
 import org.audiveris.omr.sheet.Scale;
 import org.audiveris.omr.sheet.Scale.Fraction;
@@ -81,6 +82,7 @@ import java.awt.Rectangle;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.Collections;
+import java.util.Comparator;
 import java.util.EnumMap;
 import java.util.List;
 import java.util.Map;
@@ -1166,6 +1168,153 @@ public class KeyInter
         return bestKind;
     }
 
+    //-----------------//
+    // checkHeaderKeys //
+    //-----------------//
+    /**
+     * Check the header keys of the staves of each part against one another.
+     * <p>
+     * A key is printed on every staff of a part. Signs found in the header of one staff only, each
+     * just before a head of its pitch, are the accidentals of the first chord (Mozart's Sonata
+     * K. 309, bars 13 and 71). And a staff with fewer signs than another one has lost some, for
+     * example under a slur (Debussy's "Le vent dans la plaine", bar 18).
+     *
+     * @param system the system to check
+     */
+    public static void checkHeaderKeys (SystemInfo system)
+    {
+        final Scale scale = system.getSheet().getScale();
+        final double maxHeadDx = scale.toPixelsDouble(constants.maxChordAlterDx);
+        final List<Inter> heads = system.getSig().inters(HeadInter.class);
+
+        for (Part part : system.getParts()) {
+            final List<Staff> staves = part.getStaves().stream().filter(
+                    s -> !s.isTablature() && (s.getHeader() != null)).toList();
+
+            if (staves.size() < 2) {
+                continue;
+            }
+
+            final List<KeyInter> keys = staves.stream().map(s -> s.getHeader().key).filter(
+                    k -> (k != null) && (k.getFifths() != null) && (k.getFifths() != 0)).toList();
+
+            if (keys.size() == 1) {
+                final KeyInter key = keys.get(0);
+
+                if (areChordAlters(key.getAlters(), key.getStaff(), heads, maxHeadDx)) {
+                    key.convertToAlters();
+                }
+            } else if (keys.size() == staves.size()) {
+                final KeyInter longest = keys.stream().max(
+                        Comparator.comparingInt(k -> Math.abs(k.getFifths()))).get();
+                final int fifths = longest.getFifths();
+
+                for (KeyInter key : keys) {
+                    final int count = Math.abs(key.getFifths());
+
+                    if ((Integer.signum(key.getFifths()) != Integer.signum(fifths))
+                            || (count == Math.abs(fifths))) {
+                        continue;
+                    }
+
+                    // The signs in excess may belong to the first chord
+                    final List<AlterInter> alters = longest.getAlters();
+
+                    if ((alters.size() > count) && areChordAlters(
+                            alters.subList(count, alters.size()),
+                            longest.getStaff(),
+                            heads,
+                            maxHeadDx)) {
+                        continue;
+                    }
+
+                    logger.info("{} completed as {}", key, longest);
+                    key.fifths = fifths;
+                    key.shape = shapeOf(fifths);
+                }
+            }
+        }
+    }
+
+    //----------------//
+    // areChordAlters //
+    //----------------//
+    /**
+     * Tell whether each of the signs stands just before a head of its pitch.
+     *
+     * @param alters the signs to check
+     * @param staff  the containing staff
+     * @param heads  the heads of the system
+     * @param maxDx  maximum abscissa distance from sign to head
+     * @return true if so
+     */
+    private static boolean areChordAlters (List<AlterInter> alters,
+                                           Staff staff,
+                                           List<Inter> heads,
+                                           double maxDx)
+    {
+        for (AlterInter alter : alters) {
+            final int pitch = alter.getIntegerPitch();
+            final double x = alter.getCenter().x;
+
+            if (heads.stream().noneMatch(h -> (h.getStaff() == staff)
+                    && (((HeadInter) h).getIntegerPitch() == pitch)
+                    && (h.getCenter().x > x) && (h.getCenter().x - x <= maxDx))) {
+                return false;
+            }
+        }
+
+        return !alters.isEmpty();
+    }
+
+    //-----------//
+    // getAlters //
+    //-----------//
+    /**
+     * Report the signs of this key, from left to right.
+     */
+    private List<AlterInter> getAlters ()
+    {
+        final List<AlterInter> alters = new ArrayList<>();
+        getMembers().forEach(m -> alters.add((AlterInter) m));
+        Collections.sort(alters, Inters.byAbscissa);
+
+        return alters;
+    }
+
+    //-----------------//
+    // convertToAlters //
+    //-----------------//
+    /**
+     * Replace this key by plain accidentals, linked to their heads.
+     */
+    private void convertToAlters ()
+    {
+        logger.info("Signs of a chord on one staff of the part are no key: {}", this);
+        final SIGraph theSig = sig;
+        final SystemInfo system = sig.getSystem();
+        final List<AlterInter> alters = new ArrayList<>();
+
+        for (AlterInter m : getAlters()) {
+            final AlterInter alter = new AlterInter(
+                    m.getGlyph(),
+                    m.getShape(),
+                    Math.max(m.getGrade(), constants.minChordAlterGrade.getValue()),
+                    m.getStaff(),
+                    m.getPitch(),
+                    m.getMeasuredPitch());
+            alter.setBounds(m.getBounds());
+            alters.add(alter);
+        }
+
+        remove();
+
+        for (AlterInter alter : alters) {
+            theSig.addVertex(alter);
+            alter.searchLinks(system).forEach(link -> link.applyTo(alter));
+        }
+    }
+
     //------------------//
     // lookupCandidates //
     //------------------//
@@ -1258,14 +1407,28 @@ public class KeyInter
         final List<Inter> heads = system.getSig().inters(HeadInter.class);
 
         for (KeyCandidate candidate : candidates) {
-            if (!candidate.isOnEveryStaff(candidates, maxDx) && candidate.isChordAlters(
-                    heads,
-                    maxHeadDx)) {
+            if (!candidate.isOnEveryStaff(candidates, maxDx) && (candidate.isLone(
+                    candidates,
+                    maxDx) || candidate.isChordAlters(heads, maxHeadDx))) {
                 logger.debug("Signs of a chord on one staff of the part are no key: {}",
                         Inters.ids(candidate.members));
                 candidate.sliced.forEach(Inter::remove);
             } else {
-                buildKey(candidate.config, candidate.members);
+                // Signs read again at the place of the header key, which has missed some of them
+                final StaffHeader header = candidate.staff.getHeader();
+                final KeyInter old = (header != null) ? header.key : null;
+                final boolean again = (old != null) && (candidate.members.get(0).getBounds().x
+                        < (old.getBounds().x + old.getBounds().width));
+
+                if (again) {
+                    old.remove();
+                }
+
+                final KeyInter key = buildKey(candidate.config, candidate.members);
+
+                if (again) {
+                    header.key = key;
+                }
             }
         }
     }
@@ -1306,21 +1469,26 @@ public class KeyInter
             return true;
         }
 
+        /**
+         * Tell whether this is a single sharp or flat, with no key at all beside it on the other
+         * staves of the part: a misread sign rather than a key change (Chopin's "Winter Wind" on
+         * a scan, bar 53).
+         */
+        boolean isLone (List<KeyCandidate> all,
+                        double maxDx)
+        {
+            final double x = members.get(0).getCenter().x;
+
+            return (Math.abs(config.fifths) == 1) && (config.shape != Shape.NATURAL) //
+                    && all.stream().noneMatch(
+                            c -> (c.staff != staff) && (c.staff.getPart() == staff.getPart())
+                                    && (Math.abs(c.members.get(0).getCenter().x - x) <= maxDx));
+        }
+
         boolean isChordAlters (List<Inter> heads,
                                double maxDx)
         {
-            for (AlterInter alter : members) {
-                final int pitch = alter.getIntegerPitch();
-                final double x = alter.getCenter().x;
-
-                if (heads.stream().noneMatch(h -> (h.getStaff() == staff)
-                        && (((HeadInter) h).getIntegerPitch() == pitch)
-                        && (h.getCenter().x > x) && (h.getCenter().x - x <= maxDx))) {
-                    return false;
-                }
-            }
-
-            return true;
+            return areChordAlters(members, staff, heads, maxDx);
         }
     }
 
@@ -1848,8 +2016,8 @@ public class KeyInter
      *
      * @param keyAlters the alters of the future key
      */
-    private static void buildKey (KeyConfig keyConfig,
-                                  List<AlterInter> keyAlters)
+    private static KeyInter buildKey (KeyConfig keyConfig,
+                                      List<AlterInter> keyAlters)
     {
         logger.debug("buildKey on {}", Inters.ids(keyAlters));
         final int size = keyAlters.size();
@@ -1893,6 +2061,8 @@ public class KeyInter
         members.forEach(m -> sig.addEdge(key, m, new Containment()));
 
         logger.info("Key built {}", key);
+
+        return key;
     }
 
     //-------------------------//
@@ -2001,8 +2171,12 @@ public class KeyInter
                 "Maximum abscissa shift between the keys of the staves of a part");
 
         private final Fraction maxChordAlterDx = new Fraction(
-                3.0,
+                5.0,
                 "Maximum abscissa distance from a chord accidental to its head");
+
+        private final Constant.Ratio minChordAlterGrade = new Constant.Ratio(
+                0.6,
+                "Minimum grade set to a chord accidental first read as a header key");
 
         private final Fraction maxHeaderKeyGap = new Fraction(
                 2.0,

@@ -390,6 +390,7 @@ public class SymbolsLinker
         linkDrawnOrnaments();
 
         // Check for any key signature change (before "abnormal" alters are removed)
+        KeyInter.checkHeaderKeys(system);
         addMissedAlters();
         KeyInter.lookupCandidates(system);
     }
