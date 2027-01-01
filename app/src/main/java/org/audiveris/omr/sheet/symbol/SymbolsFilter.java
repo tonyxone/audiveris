@@ -909,6 +909,10 @@ public class SymbolsFilter
         @Override
         public void visit (LedgerInter ledger)
         {
+            if (systemWeaks == null) {
+                eraseLedgerRuns(ledger);
+            }
+
             super.visit(ledger);
 
             if (systemWeaks != null) {
@@ -992,6 +996,70 @@ public class SymbolsFilter
                         }
 
                         start = -1;
+                    }
+                }
+            }
+        }
+
+        //-----------------//
+        // eraseLedgerRuns //
+        //-----------------//
+        /**
+         * Erase the vertical runs of pixels that cross the glyph of a good ledger and are not
+         * thicker than a line.
+         * <p>
+         * The glyph may hold only two of the five rows of a ledger. The band around it is then too
+         * thin, and too few columns may be left between an accidental and the head on the ledger
+         * (Chopin's Nocturne op. 9 no. 2, page 3, and Ballade no. 1, page 5, on scans).
+         * A longer run belongs to another item that crosses the ledger, and is left alone.
+         * So is the whole ledger of a head left in place, which might be split into small items
+         * (the "Winter Wind" study, page 6).
+         *
+         * @param ledger the ledger to erase
+         */
+        private void eraseLedgerRuns (LedgerInter ledger)
+        {
+            final Glyph glyph = ledger.getGlyph();
+
+            if (glyph == null) {
+                return;
+            }
+
+            final Rectangle box = glyph.getBounds().intersection(
+                    new Rectangle(0, 1, buffer.getWidth(), buffer.getHeight() - 2));
+
+            if (keptBoxes.stream().anyMatch(kept -> kept.intersects(box))) {
+                return;
+            }
+
+            final int maxFore = sheet.getScale().getMaxFore();
+
+            for (int x = box.x; x < (box.x + box.width); x++) {
+                int y = box.y;
+
+                while ((y < (box.y + box.height)) && !isInk(x, y)) {
+                    y++;
+                }
+
+                if (y >= (box.y + box.height)) {
+                    continue;
+                }
+
+                int top = y;
+                int bottom = y;
+
+                while (((bottom - top) < maxFore) && (top > 0) && isInk(x, top - 1)) {
+                    top--;
+                }
+
+                while (((bottom - top) < maxFore) && (bottom < (buffer.getHeight() - 1))
+                        && isInk(x, bottom + 1)) {
+                    bottom++;
+                }
+
+                if ((bottom - top + 1) <= maxFore) {
+                    for (int i = top; i <= bottom; i++) {
+                        buffer.set(x, i, BACKGROUND);
                     }
                 }
             }
