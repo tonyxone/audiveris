@@ -59,10 +59,12 @@ import org.audiveris.omr.sig.inter.Inters;
 import org.audiveris.omr.sig.inter.OrnamentInter;
 import org.audiveris.omr.sig.inter.PedalInter;
 import org.audiveris.omr.sig.inter.RestInter;
+import org.audiveris.omr.sig.inter.SlurInter;
 import org.audiveris.omr.sig.inter.SmallChordInter;
 import org.audiveris.omr.sig.inter.StemInter;
 import org.audiveris.omr.sig.inter.TimeCustomInter;
 import org.audiveris.omr.sig.inter.TupletInter;
+import org.audiveris.omr.sig.inter.WordInter;
 import org.audiveris.omr.sig.relation.BeamStemRelation;
 import org.audiveris.omr.sig.relation.Exclusion;
 import org.audiveris.omr.sig.relation.FlagStemRelation;
@@ -595,18 +597,57 @@ public class SymbolsBuilder
      * Propose the pedal marks a PDF draws where none was read, and give a mark read as the
      * other one the drawn shape: a "Ped." missed, or taken for the asterisk that releases the
      * pedal, leaves a whole passage played without it.
+     * <p>
+     * The ornate letters of "Ped." may also be read as a word, their curls as small slurs, or a
+     * part of the asterisk as a dynamics mark, which would exclude the pedal mark: these are
+     * removed first.
      */
     private void addDrawnPedals ()
     {
-        for (Map.Entry<Glyph, VectorSymbols.Kind> entry : VectorChecker.drawnPedals(system)
-                .entrySet()) {
+        final Map<Glyph, VectorSymbols.Kind> drawn = VectorChecker.drawnPedals(system);
+
+        if (drawn.isEmpty()) {
+            return;
+        }
+
+        for (Inter inter : system.getSig().inters(
+                new Class<?>[]{DynamicsInter.class, SlurInter.class, WordInter.class})) {
+            final Rectangle box = inter.getBounds();
+
+            if ((box == null) || box.isEmpty()) {
+                continue;
+            }
+
+            double covered = 0;
+
+            for (Glyph glyph : drawn.keySet()) {
+                final Rectangle common = glyph.getBounds().intersection(box);
+
+                if (!common.isEmpty()) {
+                    covered += common.width * common.height;
+                }
+            }
+
+            if (covered >= (constants.minPedalCover.getValue() * box.width * box.height)) {
+                logger.debug("{} read in a drawn pedal mark", inter);
+                inter.remove();
+            }
+        }
+
+        for (Map.Entry<Glyph, VectorSymbols.Kind> entry : drawn.entrySet()) {
             final Glyph glyph = entry.getKey();
             final Rectangle box = glyph.getBounds();
             final Shape shape = (entry.getValue() == VectorSymbols.Kind.PEDAL_DOWN)
                     ? Shape.PEDAL_MARK
                     : Shape.PEDAL_UP_MARK;
-            final List<Inter> there = system.getSig().inters(PedalInter.class).stream().filter(
-                    p -> p.getBounds().intersects(box)).toList();
+
+            // A release sign may be drawn against the next pedal sign: it is not read in its place
+            final List<Inter> there = system.getSig().inters(PedalInter.class).stream().filter(p -> {
+                final Rectangle b = p.getBounds();
+                final Rectangle common = b.intersection(box);
+
+                return !common.isEmpty() && ((2 * common.width) > Math.min(b.width, box.width));
+            }).toList();
 
             // One read there is confirmed: a weak one is purged otherwise
             final List<Inter> right = there.stream().filter(p -> p.getShape() == shape)
@@ -2280,6 +2321,10 @@ public class SymbolsBuilder
         private final Constant.Ratio drawnOrnamentGrade = new Constant.Ratio(
                 0.8,
                 "Grade given to an ornament that the PDF draws");
+
+        private final Constant.Ratio minPedalCover = new Constant.Ratio(
+                0.6,
+                "Minimum part of a sign within drawn pedal marks, to be read from them");
 
         private final Constant.Ratio drawnPedalGrade = new Constant.Ratio(
                 0.8,
