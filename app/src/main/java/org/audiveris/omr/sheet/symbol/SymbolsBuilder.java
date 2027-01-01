@@ -1497,6 +1497,112 @@ public class SymbolsBuilder
         return ((flag != null) && (dot != null)) ? new Glyph[]{flag, dot} : null;
     }
 
+    //-------------//
+    // splitPedals //
+    //-------------//
+    /**
+     * Try to split, on a scan, a pedal release sign from the pedal sign it touches on its right.
+     * <p>
+     * They touch by a few pixels only, hence the cut is tried at the thinnest column.
+     *
+     * @param glyph the glyph to split
+     * @return the two parts, or null if the glyph is something else
+     */
+    private Glyph[] splitPedals (Glyph glyph)
+    {
+        if (!VectorSymbols.of(sheet).isEmpty()) {
+            return null;
+        }
+
+        final Rectangle box = glyph.getBounds();
+        final Scale scale = sheet.getScale();
+
+        if ((box.width < scale.toPixels(constants.minPedalsWidth))
+                || (box.width > scale.toPixels(constants.maxPedalsWidth))
+                || (box.height < scale.toPixels(constants.minPedalsHeight))
+                || (box.height > scale.toPixels(constants.maxPedalsHeight))) {
+            return null;
+        }
+
+        final ByteProcessor pixels = glyph.getBuffer();
+        final int xMin = scale.toPixels(constants.minReleaseWidth);
+        final int xMax = Math.min(box.width - 1, scale.toPixels(constants.maxReleaseWidth));
+        int cut = -1;
+        int minInk = scale.toPixels(constants.maxPedalsContact) + 1;
+
+        for (int x = xMin; x <= xMax; x++) {
+            int ink = 0;
+
+            for (int y = 0; y < box.height; y++) {
+                if (pixels.get(x, y) == 0) {
+                    ink++;
+                }
+            }
+
+            if (ink < minInk) {
+                minInk = ink;
+                cut = x;
+            }
+        }
+
+        if (cut == -1) {
+            return null;
+        }
+
+        final Glyph release = columns(glyph, pixels, 0, cut);
+        final Glyph pedal = columns(glyph, pixels, cut + 1, box.width - 1);
+
+        if ((release == null) || (pedal == null) || (topShape(release) != Shape.PEDAL_UP_MARK)) {
+            return null;
+        }
+
+        return new Glyph[]{release, pedal};
+    }
+
+    /**
+     * Build a glyph from some columns of another one.
+     *
+     * @param glyph  the original glyph
+     * @param pixels the pixels of the original glyph
+     * @param left   first column
+     * @param right  last column
+     * @return the registered glyph, or null if it has no pixel
+     */
+    private Glyph columns (Glyph glyph,
+                           ByteProcessor pixels,
+                           int left,
+                           int right)
+    {
+        final ByteProcessor part = new ByteProcessor(right - left + 1, pixels.getHeight());
+        part.invert(); // All background
+        int top = Integer.MAX_VALUE;
+        int bottom = -1;
+
+        for (int y = 0; y < pixels.getHeight(); y++) {
+            for (int x = left; x <= right; x++) {
+                if (pixels.get(x, y) == 0) {
+                    part.set(x - left, y, 0);
+                    top = Math.min(top, y);
+                    bottom = y;
+                }
+            }
+        }
+
+        if (bottom == -1) {
+            return null;
+        }
+
+        part.setRoi(0, top, part.getWidth(), bottom - top + 1);
+
+        final RunTable table = new RunTableFactory(Orientation.VERTICAL).createTable(
+                (ByteProcessor) part.crop());
+        final Glyph result = sheet.getGlyphIndex().registerOriginal(
+                new Glyph(glyph.getLeft() + left, glyph.getTop() + top, table));
+        result.addGroup(GlyphGroup.SYMBOL);
+
+        return result;
+    }
+
     //----------//
     // subGlyph //
     //----------//
@@ -1964,6 +2070,17 @@ public class SymbolsBuilder
                 } else if ((weight >= params.minFineWeight) && hitFineBox(glyph)) {
                     glyphs.add(glyph);
                 }
+            }
+        }
+
+        // A pedal release that touches the next pedal sign makes a glyph too wide for a symbol
+        for (Glyph glyph : new ArrayList<>(glyphs)) {
+            final Glyph[] parts = splitPedals(glyph);
+
+            if (parts != null) {
+                logger.debug("{} split as two pedal signs", glyph);
+                glyphs.remove(glyph);
+                glyphs.addAll(Arrays.asList(parts));
             }
         }
 
@@ -2494,6 +2611,34 @@ public class SymbolsBuilder
         private final Scale.Fraction smallChordMargin = new Scale.Fraction(
                 1,
                 "Margin on right side of small chords to extend fine boxes");
+
+        private final Scale.Fraction minPedalsWidth = new Scale.Fraction(
+                4.0,
+                "Minimum width of a pedal release stuck to a pedal sign");
+
+        private final Scale.Fraction maxPedalsWidth = new Scale.Fraction(
+                5.6,
+                "Maximum width of a pedal release stuck to a pedal sign");
+
+        private final Scale.Fraction minPedalsHeight = new Scale.Fraction(
+                1.6,
+                "Minimum height of a pedal release stuck to a pedal sign");
+
+        private final Scale.Fraction maxPedalsHeight = new Scale.Fraction(
+                2.6,
+                "Maximum height of a pedal release stuck to a pedal sign");
+
+        private final Scale.Fraction minReleaseWidth = new Scale.Fraction(
+                1.1,
+                "Minimum width of a pedal release");
+
+        private final Scale.Fraction maxReleaseWidth = new Scale.Fraction(
+                1.9,
+                "Maximum width of a pedal release");
+
+        private final Scale.Fraction maxPedalsContact = new Scale.Fraction(
+                0.65,
+                "Maximum height of contact between two pedal signs");
 
         private final Scale.Fraction maxSymbolWidth = new Scale.Fraction(
                 4.0,
