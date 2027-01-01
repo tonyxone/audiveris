@@ -113,6 +113,9 @@ public class DotFactory
     /** Dot candidates. Sorted top down, then left to right. */
     private final List<Dot> dots = new ArrayList<>();
 
+    /** Augmentation dots that the PDF draws. */
+    private final List<Dot> drawnDots = new ArrayList<>();
+
     //~ Constructors -------------------------------------------------------------------------------
 
     /**
@@ -631,7 +634,8 @@ public class DotFactory
     private Set<Dot> linkDrawnColumns ()
     {
         final Set<Dot> linked = new LinkedHashSet<>();
-        final List<Dot> drawn = new ArrayList<>();
+        final List<Dot> drawn = drawnDots;
+        drawn.clear();
 
         for (Dot dot : dots) {
             if ((dot.getGlyph() != null) && VectorChecker.isDrawn(
@@ -710,6 +714,75 @@ public class DotFactory
         final int maxDx = scale.toPixels(constants.maxColumnDx);
         final int maxDy = scale.toPixels(constants.maxColumnDy);
         final int levelDy = scale.toPixels(constants.maxLevelDy);
+        final List<Dot> column = matchedColumn(chord, drawn);
+
+        if (column.isEmpty()) {
+            return column;
+        }
+
+        final List<Inter> heads = new ArrayList<>(chord.getNotes());
+        Collections.sort(heads, Inters.byCenterOrdinate);
+
+        final int dotX = column.stream().mapToInt(dot -> GeoUtil.center(dot.getBounds()).x).min()
+                .getAsInt();
+        final int right = heads.stream().mapToInt(
+                head -> head.getBounds().x + head.getBounds().width).max().getAsInt();
+        final int reach = scale.toPixels(
+                AugmentationRelation.getXOutGapMaximum(system.getProfile()));
+        boolean special = (dotX - right) >= reach;
+
+        for (int i = 0; i < heads.size(); i++) {
+            special |= (GeoUtil.center(column.get(i).getBounds()).y - heads.get(i)
+                    .getCenter().y) > levelDy;
+        }
+
+        if (!special) {
+            return Collections.emptyList(); // These dots can be linked one by one
+        }
+
+        // No head of another chord can claim one of these dots
+        for (Inter inter : chords) {
+            if (inter == chord) {
+                continue;
+            }
+
+            for (Inter head : ((HeadChordInter) inter).getNotes()) {
+                final Rectangle box = head.getBounds();
+
+                if (heads.contains(head.getMirror()) || (box.x >= dotX) || ((box.x + box.width)
+                        < (dotX - maxDx))) {
+                    continue;
+                }
+
+                for (Dot dot : column) {
+                    if (Math.abs(head.getCenter().y - GeoUtil.center(dot.getBounds()).y) <= maxDy) {
+                        return Collections.emptyList();
+                    }
+                }
+            }
+        }
+
+        return column;
+    }
+
+    //---------------//
+    // matchedColumn //
+    //---------------//
+    /**
+     * Report the closest column of drawn dots right of a chord, if it has exactly one dot for
+     * each head, in the same order.
+     *
+     * @param chord the chord to check
+     * @param drawn the augmentation dots drawn in the system
+     * @return the dots, top down, or an empty list
+     */
+    private List<Dot> matchedColumn (HeadChordInter chord,
+                                     List<Dot> drawn)
+    {
+        final Scale scale = system.getSheet().getScale();
+        final int maxDx = scale.toPixels(constants.maxColumnDx);
+        final int maxDy = scale.toPixels(constants.maxColumnDy);
+        final int levelDy = scale.toPixels(constants.maxLevelDy);
         final List<Inter> heads = new ArrayList<>(chord.getNotes());
         Collections.sort(heads, Inters.byCenterOrdinate);
 
@@ -747,10 +820,6 @@ public class DotFactory
 
         column.sort(Comparator.comparingInt(dot -> dot.getBounds().y));
 
-        final int reach = scale.toPixels(
-                AugmentationRelation.getXOutGapMaximum(system.getProfile()));
-        boolean special = (dotX - right) >= reach;
-
         for (int i = 0; i < heads.size(); i++) {
             final int dy = GeoUtil.center(column.get(i).getBounds()).y - heads.get(i)
                     .getCenter().y;
@@ -758,37 +827,23 @@ public class DotFactory
             if (Math.abs(dy) > maxDy) {
                 return Collections.emptyList();
             }
-
-            special |= dy > levelDy;
-        }
-
-        if (!special) {
-            return Collections.emptyList(); // These dots can be linked one by one
-        }
-
-        // No head of another chord can claim one of these dots
-        for (Inter inter : chords) {
-            if (inter == chord) {
-                continue;
-            }
-
-            for (Inter head : ((HeadChordInter) inter).getNotes()) {
-                final Rectangle box = head.getBounds();
-
-                if (heads.contains(head.getMirror()) || (box.x >= dotX) || ((box.x + box.width)
-                        < (dotX - maxDx))) {
-                    continue;
-                }
-
-                for (Dot dot : column) {
-                    if (Math.abs(head.getCenter().y - GeoUtil.center(dot.getBounds()).y) <= maxDy) {
-                        return Collections.emptyList();
-                    }
-                }
-            }
         }
 
         return column;
+    }
+
+    //--------------//
+    // hasOwnColumn //
+    //--------------//
+    /**
+     * Tell whether the chord of a head has a column of drawn dots, one for each of its heads
+     * (Beethoven's Sonate pathetique, bar 3).
+     */
+    private boolean hasOwnColumn (Inter note)
+    {
+        return (note.getEnsemble() instanceof HeadChordInter chord) && !matchedColumn(
+                chord,
+                drawnDots).isEmpty();
     }
 
     //------------//
@@ -920,7 +975,8 @@ public class DotFactory
             final Link link = aug.lookupColumnHeadLink(interFactory.getSystemHeadChords(), system);
 
             if ((link != null) && (links.isEmpty() || (isLevelOnly(link, links.get(0))
-                    && hasOtherDot(links.get(0).partner, aug)))) {
+                    && hasOtherDot(links.get(0).partner, aug)
+                    && !hasOwnColumn(links.get(0).partner)))) {
                 links = new ArrayList<>(aug.sharedHeadLinks(link, system));
             }
         }
