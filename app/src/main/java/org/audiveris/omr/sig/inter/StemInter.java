@@ -36,6 +36,7 @@ import org.audiveris.omr.sheet.Staff;
 import org.audiveris.omr.sheet.SystemInfo;
 import org.audiveris.omr.sheet.Versions;
 import org.audiveris.omr.sheet.rhythm.Voice;
+import org.audiveris.omr.sheet.vector.VectorChecker;
 import org.audiveris.omr.sig.GradeImpacts;
 import org.audiveris.omr.sig.relation.AbstractStemConnection;
 import org.audiveris.omr.sig.relation.BeamStemRelation;
@@ -297,7 +298,9 @@ public class StemInter
                         scale);
 
                 if (portion != STEM_MIDDLE) {
-                    return (portion == STEM_TOP) ? (-1) : 1;
+                    final int dir = (portion == STEM_TOP) ? (-1) : 1;
+
+                    return hasHeadBeyond(sig.getEdgeSource(rel), dir) ? (-dir) : dir;
                 }
             }
         }
@@ -340,6 +343,54 @@ public class StemInter
         }
 
         return 0; // Cannot decide with current config!
+    }
+
+    //---------------//
+    // hasHeadBeyond //
+    //---------------//
+    /**
+     * Report whether the direction told by a beam is denied by the heads.
+     * <p>
+     * The beam of cue notes may cross the stem of a standard note close to its head, which is then
+     * beyond the beam (Debussy's Prelude L. 117, page 7).
+     *
+     * @param beam the beam linked to this stem
+     * @param dir  the stem direction according to the beam: -1 for up, 1 for down
+     * @return true if the beam crosses the stem, a head drawn by the PDF lies beyond the beam, on
+     *         the normal side for the other direction, and no head is linked before the beam
+     */
+    private boolean hasHeadBeyond (Inter beam,
+                                   int dir)
+    {
+        final double minDy = constants.minHeadBeyondBeam.getValue() * sig.getSystem().getSheet()
+                .getScale().getInterline();
+        final double yBeam = LineUtil.yAtX(
+                ((AbstractBeamInter) beam).getMedian(),
+                getCenter().x);
+        final Rectangle box = getBounds();
+        final double yEnd = (dir > 0) ? box.y : (box.y + box.height);
+
+        if ((dir * (yBeam - yEnd)) < minDy) {
+            return false; // The beam is at the end of the stem, it does not cross it
+        }
+
+        boolean beyond = false;
+
+        for (Relation rel : sig.getRelations(this, HeadStemRelation.class)) {
+            final Inter head = sig.getOppositeInter(this, rel);
+            final double dy = dir * (head.getCenter().y - yBeam);
+
+            if (dy < 0) {
+                return false; // A head where the beam tells
+            }
+
+            if ((dy >= minDy) && (((HeadStemRelation) rel).getHeadSide() == ((dir > 0) ? RIGHT
+                    : LEFT)) && VectorChecker.isDrawn(head)) {
+                beyond = true;
+            }
+        }
+
+        return beyond;
     }
 
     //---------------------//
@@ -1023,6 +1074,10 @@ public class StemInter
     private static class Constants
             extends ConstantSet
     {
+        private final Constant.Ratio minHeadBeyondBeam = new Constant.Ratio(
+                1.5,
+                "Minimum distance, in interlines, of a head beyond a beam that crosses its stem");
+
         private final Constant.Double defaultThickness = new Constant.Double(
                 "pixels",
                 3.0,
