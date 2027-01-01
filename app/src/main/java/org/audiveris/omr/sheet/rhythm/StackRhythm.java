@@ -25,7 +25,9 @@ import org.audiveris.omr.glyph.Shape;
 import org.audiveris.omr.math.Rational;
 import org.audiveris.omr.score.TimeRational;
 import org.audiveris.omr.math.GeoUtil;
+import org.audiveris.omr.sheet.DurationFactor;
 import org.audiveris.omr.sheet.Staff;
+import org.audiveris.omr.sheet.vector.VectorChecker;
 import org.audiveris.omr.sig.SIGraph;
 import org.audiveris.omr.sig.inter.AbstractChordInter;
 import org.audiveris.omr.sig.inter.AbstractTimeInter;
@@ -52,6 +54,7 @@ import java.util.Arrays;
 import java.util.Collection;
 import java.util.Collections;
 import java.util.Comparator;
+import java.util.IdentityHashMap;
 import java.util.Iterator;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
@@ -100,6 +103,10 @@ public class StackRhythm
 
     /** Measures to read with beam groups as implicit tuplets: they came out long without. */
     private final Map<Measure, List<List<AbstractChordInter>>> forced = new LinkedHashMap<>();
+
+    /** The factors of the forced groups with a printed number. */
+    private final Map<List<AbstractChordInter>, DurationFactor> forcedFactors =
+            new IdentityHashMap<>();
 
     /** Measures to read mapping each chord to the voice ending first: off their time otherwise. */
     private final Set<Measure> strict = new LinkedHashSet<>();
@@ -229,6 +236,7 @@ public class StackRhythm
                     tuning,
                     !noImplicit.contains(measure),
                     forced.getOrDefault(measure, Collections.emptyList()),
+                    forcedFactors,
                     strict.contains(measure)).process();
 
             if (!measureOk) {
@@ -364,6 +372,8 @@ public class StackRhythm
                 ok = doProcess();
             }
 
+            ok = addNumberedTuplets(ok);
+
             final Map<Measure, Rational> endBefore = new LinkedHashMap<>();
             final Map<Measure, Integer> untimedBefore = new LinkedHashMap<>();
 
@@ -392,6 +402,307 @@ public class StackRhythm
         } catch (Exception ex) {
             logger.warn("StackRhythm error processing {} {}", stack, ex.toString(), ex);
         }
+    }
+
+    //--------------------//
+    // addNumberedTuplets //
+    //--------------------//
+    /**
+     * Read as tuplets the groups of notes with a printed number other than 3 and 6, such as the
+     * 7 of Chopin's Prelude op. 28 no. 15 or the 9 and 11 of Liszt's second Ballade.
+     * <p>
+     * A number tells how many notes there are, not the time they fill. This is first the time
+     * of a power of 2, as 4 for 5 or 7, and 8 for 9 to 15. If the measure does not fit then, a
+     * single number gets the time left by the rest of the measure. A measure that still does not
+     * fit is read without the numbers, as before.
+     *
+     * @param ok the current status
+     * @return the new status
+     */
+    private boolean addNumberedTuplets (boolean ok)
+    {
+        final Rational expected = stack.getExpectedDuration();
+
+        if ((expected == null) || stack.isImplicit()) {
+            return ok;
+        }
+
+        final Map<Rectangle, Integer> numbers = VectorChecker.drawnTupletNumbers(
+                stack.getSystem());
+
+        final Set<Integer> counts = VectorChecker.drawnTupletCounts(stack.getSystem().getSheet());
+
+        if (counts.isEmpty()) {
+            return ok;
+        }
+
+        final List<Measure> numbered = new ArrayList<>();
+
+        for (Measure measure : stack.getMeasures()) {
+            final boolean inferred = measure.getStandardChords().stream().anyMatch(
+                    c -> (c.getTuplet() != null) && c.getTuplet().isImplicit());
+
+            if (fits(measure, expected) && !inferred) {
+                continue;
+            }
+
+            final List<List<AbstractChordInter>> groups = numberedGroups(measure, numbers);
+
+            if (groups.isEmpty() && isLong(measure, expected)) {
+                // The number may be printed on the first measure only, for a repeated figure
+                for (BeamGroupInter bg : measure.getBeamGroups()) {
+                    final List<AbstractChordInter> row = new ArrayList<>(bg.getChords());
+
+                    if (counts.contains(row.size()) && isPlainRun(row)
+                            && measure.getStandardChords().containsAll(row)) {
+                        Collections.sort(row, Inters.byCenterAbscissa);
+                        addGroup(groups, row);
+                    }
+                }
+            }
+
+            if (!groups.isEmpty()) {
+                for (List<AbstractChordInter> group : groups) {
+                    final int count = group.size();
+                    final int normal = (count == 4) ? 3 : Integer.highestOneBit(count - 1);
+                    forcedFactors.put(group, new DurationFactor(normal, count));
+                }
+
+                forced.put(measure, groups);
+                numbered.add(measure);
+            }
+        }
+
+        if (numbered.isEmpty()) {
+            return ok;
+        }
+
+        ok = doProcess();
+
+        // A single number gets the time left
+        boolean adjusted = false;
+
+        for (Measure measure : numbered) {
+            final Rational end = longestEnd(measure);
+
+            if (!fits(measure, expected) && (end != null)) {
+                adjusted |= adjustFactor(forced.get(measure), expected.minus(end));
+            }
+        }
+
+        if (adjusted) {
+            ok = doProcess();
+        }
+
+        // Give up where the measure does not fit
+        boolean dropped = false;
+
+        for (Measure measure : numbered) {
+            if (fits(measure, expected)) {
+                logger.info("{} read with {} printed tuplet numbers", measure, forced.get(measure)
+                        .size());
+            } else {
+                forced.remove(measure).forEach(forcedFactors::remove);
+                dropped = true;
+            }
+        }
+
+        return dropped ? doProcess() : ok;
+    }
+
+    //--------------//
+    // adjustFactor //
+    //--------------//
+    /**
+     * Change the time filled by the groups of a measure, if they are all played together.
+     *
+     * @param groups the groups of the measure
+     * @param delta  the time to add to them
+     * @return true if changed
+     */
+    private boolean adjustFactor (List<List<AbstractChordInter>> groups,
+                                  Rational delta)
+    {
+        final List<AbstractChordInter> first = groups.get(0);
+
+        if (groups.stream().anyMatch(
+                group -> (group.size() != first.size()) || !areTogether(group, first))) {
+            return false;
+        }
+
+        final DurationFactor old = forcedFactors.get(first);
+        final Rational unit = first.get(0).getDurationSansTuplet();
+        final Rational normal = delta.divides(unit).plus(old.actualNum);
+
+        if ((normal.den != 1) || (normal.num < 1) || (normal.num >= (2 * first.size()))
+                || (normal.num == first.size())) {
+            return false;
+        }
+
+        for (List<AbstractChordInter> group : groups) {
+            forcedFactors.put(group, new DurationFactor(normal.num, group.size()));
+        }
+
+        return true;
+    }
+
+    //-------------//
+    // areTogether //
+    //-------------//
+    /**
+     * Tell whether two groups of chords of the same value span the same abscissa range.
+     */
+    private boolean areTogether (List<AbstractChordInter> one,
+                                 List<AbstractChordInter> two)
+    {
+        final int maxDx = stack.getSystem().getSheet().getScale().getInterline();
+
+        return (Math.abs(one.get(0).getCenter().x - two.get(0).getCenter().x) <= maxDx)
+                && (Math.abs(one.get(one.size() - 1).getCenter().x - two.get(two.size() - 1)
+                        .getCenter().x) <= maxDx)
+                && one.get(0).getDurationSansTuplet().equals(two.get(0).getDurationSansTuplet());
+    }
+
+    //----------------//
+    // numberedGroups //
+    //----------------//
+    /**
+     * Report the groups of notes of a measure with a printed tuplet number: as many notes of
+     * the same value in a row, with the number in the middle, above or below them.
+     * <p>
+     * The notes of the other hand, played together with the same count, need no other number.
+     *
+     * @param measure the measure to check
+     * @param numbers the numbers printed in the system, per bounds
+     * @return the groups, perhaps none
+     */
+    private List<List<AbstractChordInter>> numberedGroups (Measure measure,
+                                                           Map<Rectangle, Integer> numbers)
+    {
+        final int interline = stack.getSystem().getSheet().getScale().getInterline();
+        final Set<AbstractChordInter> chords = measure.getStandardChords();
+        final List<List<AbstractChordInter>> beamed = new ArrayList<>();
+        final List<List<AbstractChordInter>> rows = new ArrayList<>();
+
+        for (BeamGroupInter bg : measure.getBeamGroups()) {
+            final List<AbstractChordInter> row = new ArrayList<>(bg.getChords());
+            row.retainAll(chords);
+            beamed.add(row);
+        }
+
+        for (Staff staff : measure.getPart().getStaves()) {
+            final List<AbstractChordInter> all = new ArrayList<>(chords);
+            all.removeIf(c -> c.isRest() || (c.getTopStaff() != staff));
+            rows.add(all);
+
+            for (int dir : new int[]{-1, 1}) {
+                final List<AbstractChordInter> voice = new ArrayList<>(all);
+                voice.removeIf(c -> c.getStemDir() != dir);
+                rows.add(voice);
+            }
+        }
+
+        final List<List<AbstractChordInter>> groups = new ArrayList<>();
+
+        for (Map.Entry<Rectangle, Integer> entry : numbers.entrySet()) {
+            final Rectangle box = entry.getKey();
+            List<AbstractChordInter> best = bestRun(beamed, box, entry.getValue(), interline);
+
+            if (best == null) {
+                best = bestRun(rows, box, entry.getValue(), interline);
+            }
+
+            if (best != null) {
+                addGroup(groups, best);
+
+                for (List<AbstractChordInter> row : beamed) {
+                    if ((row.size() == best.size()) && isPlainRun(row) && areTogether(row, best)) {
+                        addGroup(groups, row);
+                    }
+                }
+            }
+        }
+
+        return groups;
+    }
+
+    //----------//
+    // addGroup //
+    //----------//
+    private static void addGroup (List<List<AbstractChordInter>> groups,
+                                  List<AbstractChordInter> group)
+    {
+        if (groups.stream().allMatch(other -> Collections.disjoint(other, group))) {
+            groups.add(new ArrayList<>(group));
+        }
+    }
+
+    //---------//
+    // bestRun //
+    //---------//
+    /**
+     * Report the run of chords which is best centered on a tuplet number.
+     *
+     * @param rows      the rows of chords to choose from
+     * @param box       the bounds of the number
+     * @param count     its value
+     * @param interline the staff interline
+     * @return the best run, or null
+     */
+    private static List<AbstractChordInter> bestRun (List<List<AbstractChordInter>> rows,
+                                                     Rectangle box,
+                                                     int count,
+                                                     int interline)
+    {
+        List<AbstractChordInter> best = null;
+        double bestDist = Double.MAX_VALUE;
+
+        for (List<AbstractChordInter> row : rows) {
+            Collections.sort(row, Inters.byCenterAbscissa);
+
+            for (int i = 0; i <= (row.size() - count); i++) {
+                final List<AbstractChordInter> run = row.subList(i, i + count);
+
+                if (!isPlainRun(run)) {
+                    continue;
+                }
+
+                final double dx = Math.abs(((run.get(0).getCenter().x + run.get(count - 1)
+                        .getCenter().x) / 2.0) - box.getCenterX());
+                int top = Integer.MAX_VALUE;
+                int bottom = Integer.MIN_VALUE;
+
+                for (AbstractChordInter chord : run) {
+                    final Rectangle b = chord.getBounds();
+                    top = Math.min(top, b.y);
+                    bottom = Math.max(bottom, b.y + b.height);
+                }
+
+                final int dy = Math.max(0, Math.max(top - (box.y + box.height), box.y - bottom));
+                final double dist = dx + dy;
+
+                if ((dx <= (1.5 * interline)) && (dy <= (4 * interline)) && (dist < bestDist)) {
+                    best = run;
+                    bestDist = dist;
+                }
+            }
+        }
+
+        return best;
+    }
+
+    //------------//
+    // isPlainRun //
+    //------------//
+    /**
+     * Whether chords all have the same value, and no printed tuplet sign.
+     */
+    private static boolean isPlainRun (List<AbstractChordInter> run)
+    {
+        final Rational dur = run.get(0).getDurationSansTuplet();
+
+        return (dur != null) && isPlain(run) && run.stream().allMatch(
+                c -> dur.equals(c.getDurationSansTuplet()));
     }
 
     //------------------//
@@ -435,6 +746,10 @@ public class StackRhythm
         boolean added = false;
 
         for (Measure measure : stack.getMeasures()) {
+            if (forced.containsKey(measure)) {
+                continue; // Already read with printed numbers
+            }
+
             if (compound && isShort(measure, expected)) {
                 final List<List<AbstractChordInter>> pairs = plainPairs(measure, beat, twos);
 

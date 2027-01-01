@@ -1173,6 +1173,60 @@ public abstract class VectorChecker
         return glyphs;
     }
 
+    //--------------------//
+    // drawnTupletNumbers //
+    //--------------------//
+    /**
+     * Report the tuplet numbers other than 3 and 6 that LilyPond draws in a system, as lone
+     * italic numbers, each with its bounds.
+     *
+     * @param system the system to process
+     * @return the count of notes told by each number, per bounds
+     */
+    public static Map<Rectangle, Integer> drawnTupletNumbers (SystemInfo system)
+    {
+        final VectorSymbols vectorSymbols = VectorSymbols.of(system.getSheet());
+        final Map<Rectangle, Integer> numbers = new LinkedHashMap<>();
+
+        if (!vectorSymbols.isLilyPond()) {
+            return numbers;
+        }
+
+        for (Symbol symbol : vectorSymbols.intersected(
+                Category.TUPLET_NUMBER,
+                system.getBounds())) {
+            if (system.getArea().contains(
+                    symbol.bounds().getCenterX(),
+                    symbol.bounds().getCenterY())) {
+                numbers.put(symbol.bounds().getBounds(), symbol.kind().tupletNumber());
+            }
+        }
+
+        return numbers;
+    }
+
+    /**
+     * Report the values of all tuplet numbers other than 3 and 6 that LilyPond draws in a page.
+     *
+     * @param sheet the sheet of the page
+     * @return the values, perhaps none
+     */
+    public static Set<Integer> drawnTupletCounts (Sheet sheet)
+    {
+        final VectorSymbols vectorSymbols = VectorSymbols.of(sheet);
+        final Set<Integer> counts = new LinkedHashSet<>();
+
+        if (vectorSymbols.isLilyPond()) {
+            for (Symbol symbol : vectorSymbols.intersected(
+                    Category.TUPLET_NUMBER,
+                    new Rectangle(0, 0, sheet.getWidth(), sheet.getHeight()))) {
+                counts.add(symbol.kind().tupletNumber());
+            }
+        }
+
+        return counts;
+    }
+
     //--------------//
     // drawnTuplets //
     //--------------//
