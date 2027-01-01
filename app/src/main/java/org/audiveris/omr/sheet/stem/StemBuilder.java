@@ -1297,6 +1297,9 @@ public class StemBuilder
      * On a scan, the right bar of a natural or sharp may stand one pixel away from the stem of its
      * note, and the glyph of the stem then holds both. The bar would be erased with the stem, and
      * the accidental not read (Chopin's Ballade op. 23, page 10).
+     * <p>
+     * There is white between the two strokes in most rows. Without it, the ink beside the stem is
+     * rather the edge of its heads, and is left.
      *
      * @param glyph the stem glyph
      * @return the glyph without any foreign stroke, or the same glyph if it has none
@@ -1339,22 +1342,43 @@ public class StemBuilder
                 2,
                 scale.toPixels(constants.minForeignStrokeWidth));
         final BasicLine line = new BasicLine();
-        int wides = 0;
+        int split = 0; // Number of rows with two strokes
+        int first = height; // First row with two strokes
+        int last = -1; // Last row with two strokes
 
         for (int y = 0; y < height; y++) {
             if (widths[y] >= minWide) {
-                wides++;
+                for (int x = lefts[y] + 1; x < ((lefts[y] + widths[y]) - 1); x++) {
+                    if (pixels.get(x, y) != 0) {
+                        split++;
+                        first = Math.min(first, y);
+                        last = y;
+
+                        break;
+                    }
+                }
             } else if ((widths[y] > 0) && (widths[y] <= (thickness + 1))) {
                 line.includePoint(lefts[y] + ((widths[y] - 1) / 2.0), y);
             }
         }
 
-        if ((wides < scale.toPixels(constants.minForeignStrokeLength))
+        if ((split < scale.toPixels(constants.minForeignStrokeLength))
+                || ((2 * split) < ((last - first) + 1)) // Mostly edges of heads
                 || (line.getNumberOfPoints() < 2)) {
             return glyph;
         }
 
+        // All that is left must be on one line: two strokes one above the other are not a stem and
+        // the stroke of another sign (Chopin's prelude op. 28 no. 15, page 4)
         for (int y = 0; y < height; y++) {
+            if ((widths[y] > 0) && (widths[y] <= (thickness + 1)) && (Math.abs(
+                    (lefts[y] + ((widths[y] - 1) / 2.0)) - line.xAtY((double) y)) > (thickness
+                            / 2.0))) {
+                return glyph;
+            }
+        }
+
+        for (int y = first; y <= last; y++) {
             if (widths[y] >= minWide) {
                 final double center = line.xAtY((double) y);
 
