@@ -617,6 +617,25 @@ public class SymbolsBuilder
             }
         }
 
+        // Likewise, a trill on a scan is the first choice of the classifier, with a grade too low
+        if (((evals.length == 0) || ((evals[0].shape == Shape.TR)
+                && (evals[0].grade < constants.scannedTrillGrade.getValue())))
+                && hasScannedTrillSize(glyph, closestStaff)
+                && !hasLetterBeside(glyph.getBounds())) {
+            final Evaluation[] firsts = classifier.evaluate(
+                    glyph,
+                    system,
+                    1,
+                    constants.minScannedTrillGrade.getValue(),
+                    EnumSet.of(Classifier.Condition.CHECKED));
+
+            if ((firsts.length > 0) && (firsts[0].shape == Shape.TR)) {
+                evals = new Evaluation[]{new Evaluation(
+                        Shape.TR,
+                        constants.scannedTrillGrade.getValue())};
+            }
+        }
+
         final Shape clefChange = isTrebleClefChange(glyph, closestStaff) ? Shape.G_CLEF_SMALL
                 : isBassClefChange(glyph, closestStaff, evals) ? Shape.F_CLEF_SMALL
                 : drawnClefChange(glyph, closestStaff, evals);
@@ -1875,6 +1894,43 @@ public class SymbolsBuilder
         return kept.toArray(Evaluation[]::new);
     }
 
+    //---------------------//
+    // hasScannedTrillSize //
+    //---------------------//
+    /**
+     * Report whether, on a scan, the glyph has the dimensions of a trill sign and lies off its
+     * staff.
+     *
+     * @param glyph the glyph to check
+     * @param staff the closest staff
+     * @return true if so
+     */
+    private boolean hasScannedTrillSize (Glyph glyph,
+                                         Staff staff)
+    {
+        if (!VectorSymbols.of(sheet).isEmpty()) {
+            return false;
+        }
+
+        final Rectangle box = glyph.getBounds();
+        final double interline = staff.getSpecificInterline();
+        final double width = box.width / interline;
+        final double height = box.height / interline;
+
+        if ((width < constants.minTrillWidth.getValue())
+                || (width > constants.maxTrillWidth.getValue())
+                || (height < constants.minTrillHeight.getValue())
+                || (height > constants.maxTrillHeight.getValue())) {
+            return false;
+        }
+
+        final double centerX = box.x + (box.width / 2.0);
+        final double centerY = box.y + (box.height / 2.0);
+
+        return (centerY < staff.getFirstLine().yAt(centerX))
+                || (centerY > staff.getLastLine().yAt(centerX));
+    }
+
     //------------------//
     // scannedRestShape //
     //------------------//
@@ -2357,6 +2413,30 @@ public class SymbolsBuilder
                 "Glyphs",
                 7,
                 "Maximum number of parts considered for a symbol");
+
+        private final Constant.Ratio scannedTrillGrade = new Constant.Ratio(
+                0.6,
+                "Grade given to a trill of the expected dimensions on a scan");
+
+        private final Constant.Ratio minScannedTrillGrade = new Constant.Ratio(
+                0.05,
+                "Minimum classifier grade for a scanned trill of the expected dimensions");
+
+        private final Constant.Ratio minTrillWidth = new Constant.Ratio(
+                1.9,
+                "Minimum width of a scanned trill, in interlines");
+
+        private final Constant.Ratio maxTrillWidth = new Constant.Ratio(
+                3.2,
+                "Maximum width of a scanned trill, in interlines");
+
+        private final Constant.Ratio minTrillHeight = new Constant.Ratio(
+                1.7,
+                "Minimum height of a scanned trill, in interlines");
+
+        private final Constant.Ratio maxTrillHeight = new Constant.Ratio(
+                2.8,
+                "Maximum height of a scanned trill, in interlines");
 
         private final Constant.Ratio scannedRestGrade = new Constant.Ratio(
                 0.7,
