@@ -95,6 +95,7 @@ import static org.audiveris.omr.util.HorizontalSide.LEFT;
 import static org.audiveris.omr.util.HorizontalSide.RIGHT;
 import org.audiveris.omr.util.Navigable;
 
+import org.audiveris.omr.util.VerticalSide;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -180,6 +181,9 @@ public class SigReducer
 
     /** The related SIG. */
     private final SIGraph sig;
+
+    /** Heads drawn by the PDF that got a second stem link. */
+    private final Set<Inter> relinkedHeads = new LinkedHashSet<>();
 
     /** Should we purge weak inter instances?. */
     private final boolean purgeWeaks;
@@ -867,7 +871,7 @@ public class SigReducer
             }
 
             // Check if the head has a stem relation
-            if (!headHasStem(head)) {
+            if (!headHasStem(head) && !relinkDrawnHead((HeadInter) head)) {
                 head.remove();
                 modifs++;
 
@@ -879,6 +883,119 @@ public class SigReducer
         }
 
         return modifs;
+    }
+
+    //-----------------//
+    // relinkDrawnHead //
+    //-----------------//
+    /**
+     * Try to link a head drawn by the PDF, which lost its stem, to the stem of its chord.
+     * <p>
+     * A stem may be read several times, each time with some of the heads of its chord. Only one is
+     * kept in the end, and the heads linked to the other ones were lost (Beethoven's Sonate
+     * pathetique, page 5). This is done only once for a given head.
+     *
+     * @param head the head with no stem
+     * @return true if linked
+     */
+    private boolean relinkDrawnHead (HeadInter head)
+    {
+        if (relinkedHeads.contains(head) || !VectorChecker.isDrawn(head)) {
+            return false;
+        }
+
+        final Point center = head.getCenter();
+        final Rectangle box = head.getBounds();
+        box.grow(scale.toPixels(constants.relinkMarginX), 0);
+
+        final double minDy = scale.toPixelsDouble(constants.minRelinkDy);
+        StemInter bestStem = null;
+        HeadStemRelation bestRel = null;
+
+        for (Inter inter : sig.inters(StemInter.class)) {
+            final StemInter stem = (StemInter) inter;
+
+            if (stem.isRemoved() || !stem.getBounds().intersects(box) || ((bestStem != null)
+                    && (stem.getGrade() <= bestStem.getGrade())) || (sig.getExclusion(
+                            head,
+                            stem) != null)) {
+                continue;
+            }
+
+            final Line2D median = stem.getMedian();
+            final VerticalSide toTail = ((center.y - median.getY1()) > (median.getY2() - center.y))
+                    ? VerticalSide.TOP
+                    : VerticalSide.BOTTOM;
+            final HeadStemRelation rel = HeadStemRelation.checkRelation(
+                    head,
+                    median,
+                    null,
+                    toTail,
+                    scale,
+                    system.getProfile());
+
+            if ((rel != null) && hasRoomFor(stem, head, rel.getHeadSide(), minDy)) {
+                bestStem = stem;
+                bestRel = rel;
+            }
+        }
+
+        if (bestStem == null) {
+            return false;
+        }
+
+        if (head.isVip()) {
+            logger.info("VIP {} drawn by the PDF, linked again to {}", head, bestStem);
+        }
+
+        bestRel.setConsistency(head, bestStem);
+        sig.addEdge(head, bestStem, bestRel);
+        relinkedHeads.add(head);
+
+        return true;
+    }
+
+    //------------//
+    // hasRoomFor //
+    //------------//
+    /**
+     * Report whether a stem belongs to a chord where the provided head is missing.
+     *
+     * @param stem  the stem to check
+     * @param head  the head with no stem
+     * @param side  the side of the head where the stem would be
+     * @param minDy minimum ordinate distance to another head on the same side of the stem
+     * @return true if so
+     */
+    private boolean hasRoomFor (StemInter stem,
+                                HeadInter head,
+                                HorizontalSide side,
+                                double minDy)
+    {
+        final int dir = stem.computeDirection();
+
+        if (dir == 0) {
+            return false;
+        }
+
+        final boolean normal = (dir > 0) ? (side == LEFT) : (side == RIGHT);
+        boolean sameShape = false;
+        boolean across = false;
+
+        for (Relation relation : sig.getRelations(stem, HeadStemRelation.class)) {
+            final HeadInter other = (HeadInter) sig.getOppositeInter(stem, relation);
+            final int dy = Math.abs(other.getCenter().y - head.getCenter().y);
+
+            if (((HeadStemRelation) relation).getHeadSide() != side) {
+                across |= dy < minDy; // A second
+            } else if (dy < minDy) {
+                return false; // Its place is taken
+            }
+
+            sameShape |= (other.getShape() == head.getShape()) && VectorChecker.isDrawn(other);
+        }
+
+        return sameShape && (normal || across);
     }
 
     //---------------//
@@ -3230,6 +3347,14 @@ public class SigReducer
     private static class Constants
             extends ConstantSet
     {
+        private final Scale.Fraction relinkMarginX = new Scale.Fraction(
+                0.25,
+                "Maximum abscissa gap between a drawn head with no stem and the stem of its chord");
+
+        private final Scale.Fraction minRelinkDy = new Scale.Fraction(
+                0.75,
+                "Minimum ordinate distance between two heads on the same side of a stem");
+
         private final Constant.Ratio maxAlterPieceHeadGrade = new Constant.Ratio(
                 0.4,
                 "Maximum own grade of a hollow head read on the strokes of an accidental");
