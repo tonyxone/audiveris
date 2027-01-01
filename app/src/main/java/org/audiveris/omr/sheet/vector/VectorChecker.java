@@ -56,6 +56,7 @@ import org.audiveris.omr.sig.relation.Exclusion;
 import org.audiveris.omr.sig.relation.NoExclusion;
 import org.audiveris.omr.util.HorizontalSide;
 
+import org.audiveris.omr.util.VerticalSide;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -63,6 +64,7 @@ import ij.process.ByteProcessor;
 
 import java.awt.Point;
 import java.awt.Rectangle;
+import java.awt.geom.Line2D;
 import java.awt.geom.Point2D;
 import java.awt.geom.Rectangle2D;
 import java.util.AbstractMap;
@@ -961,6 +963,53 @@ public abstract class VectorChecker
         }
 
         return flags;
+    }
+
+    //---------------//
+    // drawnFlagSide //
+    //---------------//
+    /**
+     * Report at which end of a stem the PDF draws a flag.
+     *
+     * @param system the containing system
+     * @param median the stem line, from top to bottom
+     * @return the vertical side of the flag, or null if none is drawn
+     */
+    public static VerticalSide drawnFlagSide (SystemInfo system,
+                                              Line2D median)
+    {
+        final VectorSymbols vectorSymbols = VectorSymbols.of(system.getSheet());
+
+        if (vectorSymbols.isEmpty()) {
+            return null;
+        }
+
+        final double margin = system.getSheet().getScale().toPixelsDouble(
+                constants.maxFlagToStem);
+
+        for (VerticalSide side : VerticalSide.values()) {
+            final Point2D end = (side == VerticalSide.TOP) ? median.getP1() : median.getP2();
+            final Rectangle2D spot = new Rectangle2D.Double(
+                    end.getX() - margin,
+                    end.getY() - margin,
+                    2 * margin,
+                    2 * margin);
+
+            for (Symbol symbol : vectorSymbols.intersected(Category.FLAG, spot)) {
+                final Shape shape = flagShape(symbol.kind());
+                final Rectangle2D box = symbol.bounds();
+                final double y = (side == VerticalSide.TOP) ? box.getMinY() : box.getMaxY();
+
+                // A flag starts from the very end of its stem, on its right side
+                if ((shape != null) && (shape.name().endsWith("_DOWN") == (side
+                        == VerticalSide.BOTTOM)) && (Math.abs(y - end.getY()) <= margin)
+                        && (Math.abs(box.getMinX() - end.getX()) <= margin)) {
+                    return side;
+                }
+            }
+        }
+
+        return null;
     }
 
     //-----------//
@@ -2011,6 +2060,10 @@ public abstract class VectorChecker
     private static class Constants
             extends ConstantSet
     {
+        private final Scale.Fraction maxFlagToStem = new Scale.Fraction(
+                0.4,
+                "Maximum distance between the end of a stem and the start of a drawn flag");
+
         private final Scale.Fraction centerMargin = new Scale.Fraction(
                 0.2,
                 "Margin around a symbol center to find the drawn symbol");

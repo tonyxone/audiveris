@@ -95,6 +95,7 @@ import static org.audiveris.omr.util.HorizontalSide.LEFT;
 import static org.audiveris.omr.util.HorizontalSide.RIGHT;
 import org.audiveris.omr.util.Navigable;
 
+import org.audiveris.omr.util.VerticalSide;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -914,6 +915,12 @@ public class SigReducer
             // What is the stem direction? (up: dir < 0, down: dir > 0, unknown: 0)
             int dir = stem.computeDirection();
 
+            if ((dir == 0) && relinkFlaggedStem(stem)) {
+                modifs++;
+
+                continue;
+            }
+
             if (dir == 0) {
                 if (stem.isVip()) {
                     logger.info("VIP deleting {} with no correct head on either end", stem);
@@ -1305,7 +1312,7 @@ public class SigReducer
                 logger.info("VIP checkStem {}", stem);
             }
 
-            if (stem.getHeads().isEmpty()) {
+            if (stem.getHeads().isEmpty() && !relinkFlaggedStem(stem)) {
                 if (stem.isVip()) {
                     logger.info("VIP deleting stem lacking heads {}", stem);
                 }
@@ -1345,6 +1352,86 @@ public class SigReducer
         }
 
         return modifs;
+    }
+
+    //-------------------//
+    // relinkFlaggedStem //
+    //-------------------//
+    /**
+     * Try to link a stem which lost its heads, and at the end of which the PDF draws a flag, to
+     * the drawn head at its other end.
+     * <p>
+     * A head shared by two voices may be read twice, a pixel apart, each time with one of its two
+     * stems. Only one is kept in the end, and the stem of the other one was lost with its flag
+     * (Liszt's Campanella, pages 3 and 4).
+     *
+     * @param stem the stem with no head
+     * @return true if linked
+     */
+    private boolean relinkFlaggedStem (StemInter stem)
+    {
+        final Line2D median = stem.getMedian();
+        final VerticalSide toTail = VectorChecker.drawnFlagSide(system, median);
+
+        if (toTail == null) {
+            return false;
+        }
+
+        final double yHead = (toTail == VerticalSide.TOP) ? median.getY2() : median.getY1();
+        final HorizontalSide side = (toTail == VerticalSide.TOP) ? RIGHT : LEFT;
+        final double maxDy = scale.toPixelsDouble(constants.maxFlaggedStemDy);
+        HeadInter bestHead = null;
+        HeadStemRelation bestRel = null;
+
+        for (Inter inter : sig.inters(HeadInter.class)) {
+            final HeadInter head = (HeadInter) inter;
+
+            if ((Math.abs(head.getCenter().y - yHead) > maxDy) //
+                    || ShapeSet.StemLessHeads.contains(head.getShape()) //
+                    || (sig.getRelation(head, stem, HeadStemRelation.class) != null) //
+                    || !VectorChecker.isDrawn(head)) {
+                continue;
+            }
+
+            final HeadStemRelation rel = HeadStemRelation.checkRelation(
+                    head,
+                    median,
+                    null,
+                    toTail,
+                    scale,
+                    system.getProfile());
+
+            // The head must have no other stem on this side
+            if ((rel != null) && (rel.getHeadSide() == side) && sig.getRelations(
+                    head,
+                    HeadStemRelation.class).stream().noneMatch(
+                            other -> ((HeadStemRelation) other).getHeadSide() == side)) {
+                // With no link between them, a head and the stem that touches it exclude each other
+                Relation exclusion;
+
+                while ((exclusion = sig.getExclusion(head, stem)) != null) {
+                    sig.removeEdge(exclusion);
+                }
+
+                if ((bestRel == null) || (rel.getGrade() > bestRel.getGrade())) {
+                    bestHead = head;
+                    bestRel = rel;
+                }
+            }
+        }
+
+        if (bestHead == null) {
+            return false;
+        }
+
+        if (stem.isVip()) {
+            logger.info("VIP {} with a drawn flag, linked again to {}", stem, bestHead);
+        }
+
+        bestRel.setConsistency(bestHead, stem);
+        sig.addEdge(bestHead, stem, bestRel);
+
+        return true;
     }
 
     //------------------//
@@ -3230,6 +3317,10 @@ public class SigReducer
     private static class Constants
             extends ConstantSet
     {
+        private final Scale.Fraction maxFlaggedStemDy = new Scale.Fraction(
+                0.75,
+                "Maximum vertical gap between the end of a flagged stem and its head center");
+
         private final Constant.Ratio maxAlterPieceHeadGrade = new Constant.Ratio(
                 0.4,
                 "Maximum own grade of a hollow head read on the strokes of an accidental");
