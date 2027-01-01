@@ -1188,6 +1188,29 @@ public abstract class VectorChecker
         return drawnGlyphs(system, Category.TUPLET);
     }
 
+    //---------------//
+    // isDrawnTuplet //
+    //---------------//
+    /**
+     * Tell whether the PDF draws a tuplet number of the same value where a tuplet sign was read.
+     *
+     * @param tuplet the tuplet sign read
+     * @return true if so
+     */
+    public static boolean isDrawnTuplet (Inter tuplet)
+    {
+        final Kind kind = switch (tuplet.getShape()) {
+            case TUPLET_THREE -> Kind.TUPLET_3;
+            case TUPLET_SIX -> Kind.TUPLET_6;
+            default -> null;
+        };
+
+        return (kind != null) && VectorSymbols.of(
+                tuplet.getSig().getSystem().getSheet()).intersected(
+                Category.TUPLET,
+                tuplet.getBounds()).stream().anyMatch(symbol -> symbol.kind() == kind);
+    }
+
     //------------------//
     // isUndrawnTuplet //
     //------------------//

@@ -136,7 +136,7 @@ public class TupletInter
         SortedSet<AbstractChordInter> embraced = TupletsBuilder.getEmbracedChords(
                 this,
                 getChords());
-        setAbnormal(embraced == null);
+        setAbnormal((embraced == null) && !TupletsBuilder.isDrawnOver(this, getChords()));
 
         return isAbnormal();
     }

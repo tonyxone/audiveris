@@ -28,6 +28,7 @@ import org.audiveris.omr.math.GeoUtil;
 import org.audiveris.omr.math.Rational;
 import org.audiveris.omr.sheet.Scale;
 import org.audiveris.omr.sheet.Staff;
+import org.audiveris.omr.sheet.vector.VectorChecker;
 import org.audiveris.omr.sig.SIGraph;
 import org.audiveris.omr.sig.inter.AbstractBeamInter;
 import org.audiveris.omr.sig.inter.AbstractChordInter;
@@ -140,6 +141,7 @@ public class TupletsBuilder
     public void linkStackTuplets ()
     {
         final Set<TupletInter> tuplets = stack.getTuplets();
+        final List<TupletInter> orphans = new ArrayList<>();
 
         for (TupletInter tuplet : tuplets) {
             if (tuplet.isVip()) {
@@ -163,12 +165,224 @@ public class TupletsBuilder
             }
 
             if (!tuplet.isManual() && !sig.hasRelation(tuplet, ChordTupletRelation.class)) {
+                if (VectorChecker.isDrawnTuplet(tuplet)) {
+                    orphans.add(tuplet);
+                } else {
+                    tuplet.remove();
+                }
+            }
+        }
+
+        // The signs drawn by the PDF are real ones: once all others have their chords, look for
+        // the remaining chords they are centered on
+        for (TupletInter tuplet : orphans) {
+            final List<AbstractChordInter> chords = getCenteredChords(tuplet);
+
+            if (chords.isEmpty()) {
                 tuplet.remove();
+            } else {
+                for (AbstractChordInter chord : chords) {
+                    new Link(chord, new ChordTupletRelation(tuplet.getShape()), false).applyTo(
+                            tuplet);
+                }
             }
         }
 
         dropWideSigns();
         separateSharedChords();
+    }
+
+    //-------------------//
+    // getCenteredChords //
+    //-------------------//
+    /**
+     * Report the consecutive chords of one staff a tuplet sign is centered on, and which together
+     * last for a tuplet.
+     * <p>
+     * When the sign is on the beam side, all the chords of the beam are collected at once: two
+     * triplets under the same beam made too many chords for each sign (Beethoven's sonata op. 111,
+     * page 11). And a bracket may embrace chords of different durations, the closest ones not being
+     * the right ones.
+     *
+     * @param tuplet the tuplet sign
+     * @return the chords, from left to right, or an empty list
+     */
+    private List<AbstractChordInter> getCenteredChords (TupletInter tuplet)
+    {
+        final List<AbstractChordInter> around = getChordsAround(tuplet);
+        final int maxShift = stack.getSystem().getSheet().getScale().toPixels(
+                constants.maxOrphanShift);
+        final Set<Staff> staves = new LinkedHashSet<>();
+        around.forEach(chord -> staves.add(chord.getTopStaff()));
+
+        List<AbstractChordInter> best = List.of();
+        boolean bestCuts = true;
+        double bestShift = Double.MAX_VALUE;
+
+        // The staves come by increasing distance
+        for (Staff staff : staves) {
+            final List<AbstractChordInter> line = new ArrayList<>(around);
+            line.removeIf(chord -> chord.getTopStaff() != staff);
+            filterChordsOnAbscissa(tuplet, line);
+            line.sort(Comparator.comparingInt(chord -> chord.getCenter().x));
+
+            for (int first = 0; first < line.size(); first++) {
+                Rational total = Rational.ZERO;
+
+                for (int last = first; last < line.size(); last++) {
+                    final AbstractChordInter chord = line.get(last);
+                    final Rational duration = chord.getDurationSansTuplet();
+
+                    if ((duration == null) || (chord.getTuplet() != null)) {
+                        break; // Beyond a chord which cannot belong to the tuplet
+                    }
+
+                    total = total.plus(duration);
+
+                    if ((last == first) || !isTupletDuration(total, tuplet.getShape())) {
+                        continue;
+                    }
+
+                    final List<AbstractChordInter> chords = line.subList(first, last + 1);
+                    final double shift = orphanShift(tuplet, chords);
+
+                    if (shift > maxShift) {
+                        continue;
+                    }
+
+                    // Chords that leave no beam group half embraced are preferred
+                    final boolean cuts = cutsBeamGroup(chords, line);
+
+                    if ((bestCuts && !cuts) || ((bestCuts == cuts) && (shift < bestShift))) {
+                        best = new ArrayList<>(chords);
+                        bestCuts = cuts;
+                        bestShift = shift;
+                    }
+                }
+            }
+
+            if (!best.isEmpty()) {
+                break;
+            }
+        }
+
+        logger.debug("{} centered on {}", tuplet, best);
+
+        return best;
+    }
+
+    //-------------//
+    // isDrawnOver //
+    //-------------//
+    /**
+     * Tell whether a tuplet sign is drawn by the PDF and its chords together last for a tuplet.
+     *
+     * @param tuplet the tuplet sign
+     * @param chords the chords linked to the sign
+     * @return true if so
+     */
+    public static boolean isDrawnOver (TupletInter tuplet,
+                                       List<AbstractChordInter> chords)
+    {
+        if ((chords.size() < 2) || !VectorChecker.isDrawnTuplet(tuplet)) {
+            return false;
+        }
+
+        Rational total = Rational.ZERO;
+
+        for (AbstractChordInter chord : chords) {
+            final Rational duration = chord.getDurationSansTuplet();
+
+            if (duration == null) {
+                return false;
+            }
+
+            total = total.plus(duration);
+        }
+
+        return isTupletDuration(total, tuplet.getShape());
+    }
+
+    //------------------//
+    // isTupletDuration //
+    //------------------//
+    /**
+     * Report whether the provided duration is the one of 3 (or 6) chords of a standard duration.
+     *
+     * @param total the total duration, without tuplet
+     * @param shape the tuplet shape
+     * @return true if so
+     */
+    private static boolean isTupletDuration (Rational total,
+                                             Shape shape)
+    {
+        final Rational base = total.divides(new Rational(expectedCount(shape), 1));
+
+        return (base.num == 1) && (Integer.bitCount(base.den) == 1);
+    }
+
+    //-------------//
+    // orphanShift //
+    //-------------//
+    /**
+     * Report the horizontal distance from a tuplet sign to the middle of chords, be it the middle
+     * of their bounds or of their stems.
+     *
+     * @param tuplet the tuplet sign
+     * @param chords the chords, from left to right
+     * @return the distance, in pixels
+     */
+    private static double orphanShift (TupletInter tuplet,
+                                       List<AbstractChordInter> chords)
+    {
+        final int x = tuplet.getCenter().x;
+        final AbstractChordInter first = chords.get(0);
+        final AbstractChordInter last = chords.get(chords.size() - 1);
+        final Rectangle left = first.getBounds();
+        final Rectangle right = last.getBounds();
+        final double onBounds = Math.abs(x - ((left.x + right.x + right.width) / 2.0));
+
+        if ((first.getStem() == null) || (last.getStem() == null)) {
+            return onBounds;
+        }
+
+        return Math.min(
+                onBounds,
+                Math.abs(
+                        x - ((first.getTailLocation().x + last.getTailLocation().x) / 2.0)));
+    }
+
+    //---------------//
+    // cutsBeamGroup //
+    //---------------//
+    /**
+     * Report whether some chords of a beam group are embraced while others are not.
+     *
+     * @param chords the embraced chords
+     * @param line   all the chords of the staff
+     * @return true if so
+     */
+    private static boolean cutsBeamGroup (List<AbstractChordInter> chords,
+                                          List<AbstractChordInter> line)
+    {
+        final Set<Object> inside = beamGroups(chords);
+        final List<AbstractChordInter> others = new ArrayList<>(line);
+        others.removeAll(chords);
+
+        return beamGroups(others).stream().anyMatch(inside::contains);
+    }
+
+    private static Set<Object> beamGroups (List<AbstractChordInter> chords)
+    {
+        final Set<Object> groups = new LinkedHashSet<>();
+
+        for (AbstractChordInter chord : chords) {
+            if (!chord.isRest() && !chord.getBeams().isEmpty()) {
+                groups.add(chord.getBeams().get(0).getGroup());
+            }
+        }
+
+        return groups;
     }
 
     //---------------//
@@ -996,6 +1210,10 @@ public class TupletsBuilder
                 2.0,
                 "Maximum width of a tuplet sign, as a ratio of the width of another sign it"
                         + " overlaps");
+
+        private final Scale.Fraction maxOrphanShift = new Scale.Fraction(
+                1.0,
+                "Maximum shift from the middle of its chords for a sign drawn by the PDF");
 
         private final Constant.Ratio maxCenterShift = new Constant.Ratio(
                 0.25,
