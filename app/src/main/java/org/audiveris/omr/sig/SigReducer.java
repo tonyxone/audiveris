@@ -343,7 +343,13 @@ public class SigReducer
 
                 // Exclusion with other duration sets
                 for (Set<Inter> otherDurSet : allDurSets.subList(is + 1, allDurSets.size())) {
-                    exclude(oneDurSet, otherDurSet, INCOMPATIBLE);
+                    for (Inter one : oneDurSet) {
+                        for (Inter other : otherDurSet) {
+                            if (!areDrawnApart(one, other)) {
+                                sig.insertExclusion(one, other, INCOMPATIBLE);
+                            }
+                        }
+                    }
                 }
 
                 // Support within same duration set
@@ -407,6 +413,33 @@ public class SigReducer
                 }
             }
         }
+    }
+
+    //---------------//
+    // areDrawnApart //
+    //---------------//
+    /**
+     * Tell whether a black head and a void head on the same stem are both drawn by the PDF, at
+     * different places.
+     * <p>
+     * They are notes of two voices which share their stem (Chopin's Prelude op. 28 no. 15, page 1),
+     * or whose stems are aligned (Beethoven's Sonate pathetique, page 8).
+     *
+     * @param h1 a head
+     * @param h2 another head on the same stem
+     * @return true if so
+     */
+    private boolean areDrawnApart (Inter h1,
+                                   Inter h2)
+    {
+        return ((h1.getShape() == Shape.NOTEHEAD_BLACK && h2.getShape() == Shape.NOTEHEAD_VOID)
+                || (h1.getShape() == Shape.NOTEHEAD_VOID && h2
+                        .getShape() == Shape.NOTEHEAD_BLACK)) //
+                && ((Math.abs(h1.getCenter().y - h2.getCenter().y) >= scale.toPixelsDouble(
+                        constants.minMixedHeadsDy)) //
+                        || (Math.abs(h1.getCenter().x - h2.getCenter().x) >= scale.toPixelsDouble(
+                                constants.minMixedHeadsDx))) //
+                && VectorChecker.isDrawn(h1) && VectorChecker.isDrawn(h2);
     }
 
     //--------//
@@ -917,9 +950,7 @@ public class SigReducer
             final StemInter stem = (StemInter) inter;
 
             if (stem.isRemoved() || !stem.getBounds().intersects(box) || ((bestStem != null)
-                    && (stem.getGrade() <= bestStem.getGrade())) || (sig.getExclusion(
-                            head,
-                            stem) != null)) {
+                    && (stem.getGrade() <= bestStem.getGrade()))) {
                 continue;
             }
 
@@ -947,6 +978,13 @@ public class SigReducer
 
         if (head.isVip()) {
             logger.info("VIP {} drawn by the PDF, linked again to {}", head, bestStem);
+        }
+
+        // With no link between them, a head and the stem that touches it exclude each other
+        Relation exclusion;
+
+        while ((exclusion = sig.getExclusion(head, bestStem)) != null) {
+            sig.removeEdge(exclusion);
         }
 
         bestRel.setConsistency(head, bestStem);
@@ -993,7 +1031,8 @@ public class SigReducer
                 return false; // Its place is taken
             }
 
-            sameShape |= (other.getShape() == head.getShape()) && VectorChecker.isDrawn(other);
+            sameShape |= ((other.getShape() == head.getShape()) && VectorChecker.isDrawn(other))
+                    || areDrawnApart(other, head);
         }
 
         return sameShape && (normal || across);
@@ -3554,6 +3593,14 @@ public class SigReducer
     private static class Constants
             extends ConstantSet
     {
+        private final Scale.Fraction minMixedHeadsDx = new Scale.Fraction(
+                0.75,
+                "Minimum horizontal distance between a black head and a void head on one stem");
+
+        private final Scale.Fraction minMixedHeadsDy = new Scale.Fraction(
+                0.4,
+                "Minimum vertical distance between a black head and a void head on one stem");
+
         private final Scale.Fraction relinkMarginX = new Scale.Fraction(
                 0.25,
                 "Maximum abscissa gap between a drawn head with no stem and the stem of its chord");

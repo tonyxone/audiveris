@@ -164,6 +164,7 @@ public class ChordsBuilder
         }
 
         // Half notes sharing their stem with a beam group
+        splitMixedChords();
         splitVoidBeamedChords();
 
         // Dispatch head chords by containing measure
@@ -506,6 +507,108 @@ public class ChordsBuilder
                     }
                 }
             }
+        }
+    }
+
+    //------------------//
+    // splitMixedChords //
+    //------------------//
+    /**
+     * Split every chord which mixes black heads and void heads, when the PDF draws them all.
+     * <p>
+     * Such heads belong to two voices which share their stem. The black side keeps the chord, its
+     * stem and beams if any. The half side gets a chord of its own, on a copy of the stem.
+     */
+    private void splitMixedChords ()
+    {
+        for (Inter inter : sig.inters(HeadChordInter.class)) {
+            final HeadChordInter chord = (HeadChordInter) inter;
+            final StemInter stem = chord.getStem();
+
+            if ((chord instanceof SmallChordInter) || (stem == null) || (stem.getGlyph() == null)) {
+                continue;
+            }
+
+            final List<Inter> halves = new ArrayList<>();
+            final List<Inter> blacks = new ArrayList<>();
+
+            for (Inter note : chord.getMembers()) {
+                if (note.getShape() == Shape.NOTEHEAD_VOID) {
+                    halves.add(note);
+                } else {
+                    blacks.add(note);
+                }
+            }
+
+            final int dir = chord.getStemDir();
+
+            if (halves.isEmpty() || blacks.isEmpty() || (dir == 0) //
+                    || !halves.stream().allMatch(
+                            note -> (note.getMirror() == null) && VectorChecker.isDrawn(note))
+                    || !blacks.stream().allMatch(
+                            note -> (note.getShape() == Shape.NOTEHEAD_BLACK) && VectorChecker
+                                    .isDrawn(note))) {
+                continue;
+            }
+
+            // From the first half head to the beams or the stem tail, within the stem pixels
+            final Rectangle stemBox = stem.getGlyph().getBounds();
+            final int yMax = stemBox.y + stemBox.height - 1;
+            int yHead = halves.get(0).getCenter().y;
+
+            for (Inter half : halves) {
+                final int y = half.getCenter().y;
+                yHead = (dir > 0) ? Math.min(yHead, y) : Math.max(yHead, y);
+            }
+
+            int yTail = (dir > 0) ? yMax : stemBox.y;
+
+            for (Relation rel : sig.getRelations(stem, BeamStemRelation.class)) {
+                final int y = (int) Math.rint(
+                        ((BeamStemRelation) rel).getExtensionPoint().getY());
+                yTail = (dir > 0) ? Math.min(yTail, y) : Math.max(yTail, y);
+            }
+
+            yHead = Math.max(stemBox.y, Math.min(yMax, yHead));
+            yTail = Math.max(stemBox.y, Math.min(yMax, yTail));
+
+            if (((yTail - yHead) * dir) <= 0) {
+                continue;
+            }
+
+            final StemInter halfStem = stem.extractSubStem(yHead, yTail);
+            sig.addEdge(halfStem, stem, new StemAlignmentRelation());
+
+            final HeadChordInter halfChord = new HeadChordInter(chord.getGrade());
+            sig.addVertex(halfChord);
+            halfChord.setStaff(chord.getStaff());
+            halfChord.setStem(halfStem);
+            sig.addEdge(halfChord, chord, new NoExclusion());
+
+            for (Inter half : halves) {
+                for (Relation rel : sig.getRelations(half, HeadStemRelation.class)) {
+                    if (sig.getOppositeInter(half, rel) == stem) {
+                        sig.removeEdge(rel);
+                        sig.addEdge(half, halfStem, rel);
+                    }
+                }
+
+                chord.removeMember(half);
+                halfChord.addMember(half);
+                sig.addEdge(half, stem, new NoExclusion());
+                sig.addEdge(half, chord, new NoExclusion());
+            }
+
+            for (Inter black : blacks) {
+                sig.addEdge(black, halfStem, new NoExclusion());
+                sig.addEdge(black, halfChord, new NoExclusion());
+            }
+
+            for (AbstractBeamInter beam : chord.getBeams()) {
+                sig.addEdge(beam, halfStem, new NoExclusion());
+            }
+
+            logger.debug("Half chord {} split from mixed {}", halfChord, chord);
         }
     }
 
