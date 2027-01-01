@@ -1606,6 +1606,10 @@ public abstract class VectorChecker
      * A head off its staff must come with its ledgers, otherwise it belongs to a text, such as
      * a tempo mark. This is done only where most drawn heads are read right on.
      *
+     * A hollow head hidden by its neighbor in a second, or by its stem and ledger, may be read there
+     * with a grade too low to be kept (Chopin's sonata op. 35, page 4): the best head read
+     * on a drawn one gets a minimum grade.
+     *
      * @param system the system to process
      */
     private static void addMissedHeads (SystemInfo system)
@@ -1620,6 +1624,7 @@ public abstract class VectorChecker
         final double margin = sheet.getScale().toPixelsDouble(constants.centerMargin);
         final List<Inter> heads = system.getSig().inters(HeadInter.class);
         final List<Symbol> missed = new ArrayList<>();
+        final List<Inter> weaks = new ArrayList<>();
         final boolean drawsSmallHeads = drawsSmallHeads(vectorSymbols, sheet);
         int nDrawn = 0;
 
@@ -1636,11 +1641,21 @@ public abstract class VectorChecker
 
             if (!isReadOn(symbol, heads, margin)) {
                 missed.add(symbol);
+            } else if (!symbol.small()) {
+                final Inter best = bestOn(symbol, heads, margin);
+
+                if ((best != null) && (best.getGrade() < constants.minDrawnHeadGrade.getValue())) {
+                    weaks.add(best);
+                }
             }
         }
 
         if ((nDrawn - missed.size()) < (constants.minAgreement.getValue() * nDrawn)) {
             return;
+        }
+
+        for (Inter weak : weaks) {
+            weak.setGrade(constants.minDrawnHeadGrade.getValue());
         }
 
         final ByteProcessor buffer = sheet.getPicture().getSource(Picture.SourceKey.BINARY);
@@ -1671,6 +1686,33 @@ public abstract class VectorChecker
                 logger.debug("{} read from its drawn head", head);
             }
         }
+    }
+
+    //--------//
+    // bestOn //
+    //--------//
+    /**
+     * Report the best head read on a drawn head, with its kind and size.
+     *
+     * @param symbol the drawn head
+     * @param heads  the heads read
+     * @param margin maximum distance between centers
+     * @return the best head, or null if none
+     */
+    private static Inter bestOn (Symbol symbol,
+                                 List<Inter> heads,
+                                 double margin)
+    {
+        Inter best = null;
+
+        for (Inter head : heads) {
+            if (!head.isRemoved() && ((best == null) || (head.getGrade() > best.getGrade()))
+                    && isReadOn(symbol, List.of(head), margin)) {
+                best = head;
+            }
+        }
+
+        return best;
     }
 
     //-----------//
@@ -2231,6 +2273,10 @@ public abstract class VectorChecker
         private final Constant.Ratio drawnHeadGrade = new Constant.Ratio(
                 0.75,
                 "Grade of a head read from the drawn head only");
+
+        private final Constant.Ratio minDrawnHeadGrade = new Constant.Ratio(
+                0.65,
+                "Minimum grade of the best head read on a drawn head");
 
         private final Scale.Fraction ledgerSideMargin = new Scale.Fraction(
                 0.12,
