@@ -25,6 +25,7 @@ import org.audiveris.omr.constant.Constant;
 import org.audiveris.omr.constant.ConstantSet;
 import org.audiveris.omr.glyph.Glyph;
 import org.audiveris.omr.glyph.Grades;
+import org.audiveris.omr.math.LineUtil;
 import org.audiveris.omr.sheet.Scale;
 import org.audiveris.omr.sheet.Sheet;
 import org.audiveris.omr.sheet.Skew;
@@ -45,6 +46,8 @@ import java.util.Collection;
 import java.util.Collections;
 import java.util.Comparator;
 import java.util.List;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 import java.util.stream.Collectors;
 
 /**
@@ -61,6 +64,17 @@ public class TextLine
     private static final Constants constants = new Constants();
 
     private static final Logger logger = LoggerFactory.getLogger(TextLine.class);
+
+    /** A dynamics mark followed by a playing indication. */
+    private static final Pattern LEADING_DYNAMICS = Pattern.compile(
+            "(ppp|pp|[pP]|mp|mf|fff|ff|f|sfz|sf|fz)"
+                    + "(\\(.+|(agit|anim|calm|cant|cresc|decresc|dim|dolc|espr|express"
+                    + "|legat|legg|marc|molto|poco|sempre|sost|stacc|subito|tempest|ten\\.|tranq"
+                    + "|tr[eéè]s$).*)");
+
+    /** A playing indication followed by a dynamics mark. */
+    private static final Pattern TRAILING_DYNAMICS = Pattern.compile(
+            "(sempre|molto|poco|subito|cresc\\.|dim\\.)(ppp|pp|p|mp|mf|fff|ff|f)");
 
     //~ Instance fields ----------------------------------------------------------------------------
 
@@ -714,6 +728,79 @@ public class TextLine
     {
         mergeStandardWords();
         splitWords();
+        cutDynamics();
+    }
+
+    //-------------//
+    // cutDynamics //
+    //-------------//
+    /**
+     * Cut the dynamics mark stuck to a playing indication, as in "pdolce" or "sempref".
+     * <p>
+     * Left with its word, the mark would never be read: only words as short as a mark alone are
+     * also tried as symbols. For the same reason, a short indication ("fben") is not cut: its
+     * letters would be tried as symbols too.
+     */
+    private void cutDynamics ()
+    {
+        final Collection<TextWord> toAdd = new ArrayList<>();
+        final Collection<TextWord> toRemove = new ArrayList<>();
+
+        for (TextWord word : words) {
+            final int cut = getDynamicsCut(word.getValue());
+            final List<TextChar> chars = word.getChars();
+
+            if ((cut <= 0) || (chars.size() != word.getValue().length())) {
+                continue;
+            }
+
+            final TextWord first = subWord(word, 0, cut);
+            final TextWord second = subWord(word, cut, chars.size());
+
+            if ((first.checkValidity() == null) && (second.checkValidity() == null)) {
+                logger.debug("Dynamics cut from word {}", word);
+                toRemove.add(word);
+                toAdd.add(first);
+                toAdd.add(second);
+            }
+        }
+
+        if (!toRemove.isEmpty()) {
+            addWords(toAdd);
+            removeWords(toRemove);
+        }
+    }
+
+    //---------//
+    // subWord //
+    //---------//
+    /**
+     * Build a word from some characters of another word.
+     *
+     * @param word  the original word
+     * @param start index of first character
+     * @param stop  index past the last character
+     * @return the word built
+     */
+    private TextWord subWord (TextWord word,
+                              int start,
+                              int stop)
+    {
+        final List<TextChar> chars = new ArrayList<>(word.getChars().subList(start, stop));
+        final Line2D base = word.getBaseline();
+        final Rectangle left = chars.get(0).getBounds();
+        final Rectangle right = chars.get(chars.size() - 1).getBounds();
+        final double x1 = left.x;
+        final double x2 = (right.x + right.width) - 1;
+
+        return new TextWord(
+                sheet,
+                new Line2D.Double(x1, LineUtil.yAtX(base, x1), x2, LineUtil.yAtX(base, x2)),
+                word.getValue().substring(start, stop),
+                word.getFontInfo(),
+                word.getConfidence(),
+                chars,
+                this);
     }
 
     //-------------//
@@ -848,6 +935,28 @@ public class TextLine
     }
 
     //~ Static Methods -----------------------------------------------------------------------------
+
+    //----------------//
+    // getDynamicsCut //
+    //----------------//
+    /**
+     * Report where to cut a word made of a dynamics mark and a playing indication.
+     *
+     * @param value the word value
+     * @return the index of the first character of the second part, 0 if there is nothing to cut
+     */
+    static int getDynamicsCut (String value)
+    {
+        final Matcher leading = LEADING_DYNAMICS.matcher(value);
+
+        if (leading.matches()) {
+            return leading.end(1);
+        }
+
+        final Matcher trailing = TRAILING_DYNAMICS.matcher(value);
+
+        return trailing.matches() ? trailing.end(1) : 0;
+    }
 
     /**
      * Give a Line comparator by de-skewed abscissa.
