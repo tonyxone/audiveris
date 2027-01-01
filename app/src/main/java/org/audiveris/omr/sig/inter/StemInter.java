@@ -36,6 +36,7 @@ import org.audiveris.omr.sheet.Staff;
 import org.audiveris.omr.sheet.SystemInfo;
 import org.audiveris.omr.sheet.Versions;
 import org.audiveris.omr.sheet.rhythm.Voice;
+import org.audiveris.omr.sheet.vector.VectorChecker;
 import org.audiveris.omr.sig.GradeImpacts;
 import org.audiveris.omr.sig.relation.AbstractStemConnection;
 import org.audiveris.omr.sig.relation.BeamStemRelation;
@@ -337,6 +338,62 @@ public class StemInter
             } else {
                 // Perhaps a Tremolo -> Stem, to be ignored
             }
+        }
+
+        return computeTailDirection(links, stemLine, scale);
+    }
+
+    //----------------------//
+    // computeTailDirection //
+    //----------------------//
+    /**
+     * Report the direction of this stem according to its free part, when no head is found at a
+     * stem end.
+     * <p>
+     * When the head of another voice, one step apart, is also linked to this stem, the heads of its
+     * own chord are no longer at its end (Beethoven's Sonate op. 111, page 8).
+     *
+     * @param links    the links of this stem
+     * @param stemLine the extended stem line
+     * @param scale    the sheet scale
+     * @return the direction from the heads to the long free part of the stem, if a head drawn by
+     *         the PDF lies on the normal side for it, and 0 otherwise
+     */
+    private int computeTailDirection (List<Relation> links,
+                                      Line2D stemLine,
+                                      Scale scale)
+    {
+        double top = Double.MAX_VALUE;
+        double bottom = -Double.MAX_VALUE;
+        boolean left = false;
+        boolean right = false;
+
+        for (Relation rel : links) {
+            if (rel instanceof HeadStemRelation link) {
+                final Inter head = sig.getEdgeSource(rel);
+
+                if (VectorChecker.isDrawn(head)) {
+                    final double y = head.getCenter2D().getY();
+                    top = Math.min(top, y);
+                    bottom = Math.max(bottom, y);
+                    left |= link.getHeadSide() == LEFT;
+                    right |= link.getHeadSide() == RIGHT;
+                }
+            }
+        }
+
+        final double above = top - stemLine.getY1();
+        final double below = stemLine.getY2() - bottom;
+        final double minTail = scale.toPixelsDouble(constants.minTailLength);
+
+        // With all heads on the same side, the longer end is enough. A sign just beyond the heads,
+        // such as a "Ped.", may have been read as a part of the stem (Interstellar, page 9).
+        if (left && (below >= minTail) && (below > (right ? (2 * above) : above))) {
+            return 1;
+        }
+
+        if (right && (above >= minTail) && (above > (left ? (2 * below) : below))) {
+            return -1;
         }
 
         return 0; // Cannot decide with current config!
