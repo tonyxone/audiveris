@@ -620,7 +620,8 @@ public class SymbolsBuilder
         // Likewise, a trill on a scan is the first choice of the classifier, with a grade too low
         if (((evals.length == 0) || ((evals[0].shape == Shape.TR)
                 && (evals[0].grade < constants.scannedTrillGrade.getValue())))
-                && hasScannedTrillSize(glyph, closestStaff)) {
+                && hasScannedTrillSize(glyph, closestStaff)
+                && !hasLetterBeside(glyph.getBounds())) {
             final Evaluation[] firsts = classifier.evaluate(
                     glyph,
                     system,
