@@ -255,7 +255,9 @@ public class SymbolsBuilder
      * Letters are narrower than a mark and have another letter beside them. Two letters read as a
      * single one, as the "re" of "cresc.", are flatter than a mark.
      * <p>
-     * A whole or half rest read on the same letters, perhaps with the next one, is dropped as well.
+     * A whole or half rest read on the same letters, perhaps with the next one, is dropped as well,
+     * unless it is a solid block: a true half rest and its dot may be read as a flat letter
+     * (Liszt's second Ballade, pages 2 and 5).
      */
     private void dropLettersReadAsDynamics ()
     {
@@ -290,13 +292,35 @@ public class SymbolsBuilder
                 for (Inter rest : rests) {
                     final Rectangle common = rest.getBounds().intersection(box);
 
-                    if (!rest.isRemoved() && !common.isEmpty() && ((2 * common.width
+                    if (!rest.isRemoved() && !isSolid(rest) && !common.isEmpty() && ((2
+                            * common.width
                             * common.height) > (box.width * box.height))) {
                         rest.remove();
                     }
                 }
             }
         }
+    }
+
+    //---------//
+    // isSolid //
+    //---------//
+    /**
+     * Report whether a whole or half rest is filled with ink, as no letter is.
+     *
+     * @param rest the rest to check
+     * @return true if so
+     */
+    private boolean isSolid (Inter rest)
+    {
+        final Glyph glyph = rest.getGlyph();
+
+        if (glyph == null) {
+            return false;
+        }
+
+        return glyph.getWeight() >= (constants.minRestFilling.getValue() * glyph.getWidth()
+                * glyph.getHeight());
     }
 
     //-----------------//
@@ -2623,6 +2647,10 @@ public class SymbolsBuilder
         private final Constant.Ratio minSingleMarkRatio = new Constant.Ratio(
                 0.75,
                 "Minimum ratio of height to width for a P or F mark");
+
+        private final Constant.Ratio minRestFilling = new Constant.Ratio(
+                0.9,
+                "Minimum ratio of ink in the box of a true whole or half rest");
 
         private final Scale.Fraction maxLetterAsP = new Scale.Fraction(
                 1.75,
