@@ -21,6 +21,8 @@
 // </editor-fold>
 package org.audiveris.omr.sig.inter;
 
+import org.audiveris.omr.constant.Constant;
+import org.audiveris.omr.constant.ConstantSet;
 import org.audiveris.omr.glyph.Glyph;
 import org.audiveris.omr.glyph.Shape;
 import org.audiveris.omr.math.GeoOrder;
@@ -58,6 +60,8 @@ public class ArticulationInter
         extends AbstractInter
 {
     //~ Static fields/initializers -----------------------------------------------------------------
+
+    private static final Constants constants = new Constants();
 
     private static final Logger logger = LoggerFactory.getLogger(ArticulationInter.class);
 
@@ -308,8 +312,20 @@ public class ArticulationInter
             logger.info("VIP ArticulationInter create {} as {}", glyph, shape);
         }
 
-        final ArticulationInter articulation = new ArticulationInter(glyph, shape, grade);
-        final Link link = articulation.lookupLink(systemHeadChords, system.getProfile());
+        ArticulationInter articulation = new ArticulationInter(glyph, shape, grade);
+        Link link = articulation.lookupLink(systemHeadChords, system.getProfile());
+
+        if ((link == null) && ((shape == Shape.STACCATISSIMO)
+                || (shape == Shape.STACCATISSIMO_BELOW)) && isWedge(glyph, system)) {
+            // On a scan, the two small wedges are easily taken for one another: the side of the
+            // chord tells which one it is
+            articulation = new ArticulationInter(
+                    glyph,
+                    (shape == Shape.STACCATISSIMO) ? Shape.STACCATISSIMO_BELOW
+                            : Shape.STACCATISSIMO,
+                    grade);
+            link = articulation.lookupLink(systemHeadChords, system.getProfile());
+        }
 
         if (link != null) {
             system.getSig().addVertex(articulation);
@@ -319,5 +335,40 @@ public class ArticulationInter
         }
 
         return null;
+    }
+    //---------//
+    // isWedge //
+    //---------//
+    /**
+     * Report whether the glyph is as high and narrow as a wedge.
+     * <p>
+     * The end of a slur left aside is read as a wedge as well, but it is much shorter.
+     *
+     * @param glyph  the glyph to check
+     * @param system the containing system
+     * @return true if so
+     */
+    private static boolean isWedge (Glyph glyph,
+                                    SystemInfo system)
+    {
+        final Scale scale = system.getSheet().getScale();
+
+        return (glyph.getHeight() >= scale.toPixelsDouble(constants.minWedgeHeight))
+                && (glyph.getHeight() >= (constants.minWedgeRatio.getValue() * glyph.getWidth()));
+    }
+
+    //-----------//
+    // Constants //
+    //-----------//
+    private static class Constants
+            extends ConstantSet
+    {
+        private final Scale.Fraction minWedgeHeight = new Scale.Fraction(
+                0.9,
+                "Minimum height of a wedge read in the other direction");
+
+        private final Constant.Ratio minWedgeRatio = new Constant.Ratio(
+                1.7,
+                "Minimum ratio of height to width for a wedge read in the other direction");
     }
 }
