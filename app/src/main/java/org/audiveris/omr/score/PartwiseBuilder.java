@@ -174,6 +174,7 @@ import org.audiveris.proxymusic.Notehead;
 import org.audiveris.proxymusic.NoteheadValue;
 import org.audiveris.proxymusic.ObjectFactory;
 import org.audiveris.proxymusic.OctaveShift;
+import org.audiveris.proxymusic.Offset;
 import org.audiveris.proxymusic.Ornaments;
 import org.audiveris.proxymusic.OverUnder;
 import org.audiveris.proxymusic.PageLayout;
@@ -3188,6 +3189,50 @@ public class PartwiseBuilder
         }
     }
 
+    //-----------------//
+    // getReleaseDelay //
+    //-----------------//
+    /**
+     * Report the time between the start of its chord and a pedal release.
+     * <p>
+     * The release sign is linked to the chord on its left. The pedal is released at the next time
+     * slot in the measure, or at the measure end. Without this, a pedal pressed and released under
+     * the same chord had no length at all.
+     *
+     * @param pedal the pedal sign
+     * @return the delay, perhaps zero
+     */
+    private Rational getReleaseDelay (PedalInter pedal)
+    {
+        final Rational start = current.note.getChord().getTimeOffset();
+
+        if ((pedal.getShape() != Shape.PEDAL_UP_MARK) || (start == null)
+                || current.measure.isDummy()) {
+            return Rational.ZERO;
+        }
+
+        final MeasureStack stack = current.measure.getStack();
+        final Rectangle box = pedal.getBounds();
+        final Point left = new Point(box.x, box.y + (box.height / 2));
+        final double xLeft = stack.getXOffset(left, current.note.getStaff());
+
+        for (Slot slot : stack.getSlots()) {
+            final Rational time = slot.getTimeOffset();
+
+            if ((time != null) && (slot.getXOffset() >= xLeft)) {
+                return (time.compareTo(start) > 0) ? time.minus(start) : Rational.ZERO;
+            }
+        }
+
+        Rational end = stack.getActualDuration();
+
+        if (end == null) {
+            end = stack.getExpectedDuration();
+        }
+
+        return ((end != null) && (end.compareTo(start) > 0)) ? end.minus(start) : Rational.ZERO;
+    }
+
     //--------------//
     // processPedal //
     //--------------//
@@ -3239,6 +3284,17 @@ public class PartwiseBuilder
             // Everything is OK
             directionType.setPedal(pmPedal);
             direction.getDirectionType().add(directionType);
+
+            // A release takes place later than the start of its chord
+            final Rational delay = getReleaseDelay(pedal);
+
+            if (delay.compareTo(Rational.ZERO) > 0) {
+                final Offset offset = factory.createOffset();
+                offset.setValue(new BigDecimal(current.page.simpleDurationOf(delay)));
+                offset.setSound(YesNo.YES);
+                direction.setOffset(offset);
+            }
+
             current.pmMeasure.getNoteOrBackupOrForward().add(direction);
         } catch (Exception ex) {
             logger.warn("Error visiting {} in {}", pedal, current.page, ex);

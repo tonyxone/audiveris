@@ -133,6 +133,61 @@ public class PedalInter
         return staff;
     }
 
+    //-----------------//
+    // lookupSideChord //
+    //-----------------//
+    /**
+     * Look for a chord when none is found just above this pedal sign.
+     * <p>
+     * A release may stand before the first chord of its measure, at the start of a system (Liszt's
+     * third Consolation, page 2). A "Ped." may stand beside a note so low that it is not above it.
+     *
+     * @param stack the containing stack
+     * @return the chord found, or null
+     */
+    private AbstractChordInter lookupSideChord (MeasureStack stack)
+    {
+        final Point center = getCenter();
+        final Rectangle box = getBounds();
+        final Staff staffAbove = stack.getSystem().getStaffAtOrAbove(center);
+        final Measure measure = (staffAbove != null) ? stack.getMeasureAt(staffAbove) : null;
+
+        if (measure == null) {
+            return null;
+        }
+
+        // For a "Ped.", the closest chord, within the sign abscissa range or just beside it
+        final boolean up = getShape() == Shape.PEDAL_UP_MARK;
+        AbstractChordInter best = null;
+        double bestDx = Double.MAX_VALUE;
+
+        // Otherwise the first chord on right, perhaps the rest of a whole measure
+        AbstractChordInter next = null;
+        double nextDx = Double.MAX_VALUE;
+
+        for (AbstractChordInter chord : measure.getStandardChords()) {
+            if (chord.getBottomStaff() != staffAbove) {
+                continue;
+            }
+
+            final Rectangle cb = chord.getBounds();
+            final double dx = cb.getCenterX() - center.x;
+
+            if (!up && (Math.abs(dx) <= ((box.width + cb.width) / 2.0)) && (Math.abs(
+                    dx) < bestDx)) {
+                best = chord;
+                bestDx = Math.abs(dx);
+            }
+
+            if ((dx >= 0) && (dx < nextDx)) {
+                next = chord;
+                nextDx = dx;
+            }
+        }
+
+        return (best != null) ? best : next;
+    }
+
     //-------------//
     // searchLinks //
     //-------------//
@@ -161,7 +216,11 @@ public class PedalInter
                     box.width += margin;
                 }
 
-                final AbstractChordInter chordAbove = stack.getStandardChordAbove(location, box);
+                AbstractChordInter chordAbove = stack.getStandardChordAbove(location, box);
+
+                if (chordAbove == null) {
+                    chordAbove = lookupSideChord(stack);
+                }
 
                 if (chordAbove != null) {
                     link = new Link(chordAbove, new ChordPedalRelation(), false);
