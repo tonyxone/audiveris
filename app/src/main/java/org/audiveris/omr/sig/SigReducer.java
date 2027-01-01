@@ -846,6 +846,84 @@ public class SigReducer
         return modifs;
     }
 
+    //-------------------//
+    // checkForeignBeams //
+    //-------------------//
+    /**
+     * Unlink a stem from a beam located on the head side of the stem.
+     * <p>
+     * When a sign stands just below a chord with its stem up, such as the "Ped." of Zimmer's
+     * Interstellar, page 9, the stem is read through it, down to the beam of the staff below. This
+     * beam told a stem down, with all heads on the wrong side, and the whole chord was lost.
+     * <p>
+     * Only the heads drawn by the PDF are trusted for this.
+     *
+     * @return the count of modifications done
+     */
+    private int checkForeignBeams ()
+    {
+        final double minTail = scale.toPixelsDouble(constants.minForeignTail);
+        int modifs = 0;
+
+        for (Inter inter : sig.inters(StemInter.class)) {
+            final Set<Relation> beamRels = sig.getRelations(inter, BeamStemRelation.class);
+
+            if (beamRels.isEmpty()) {
+                continue;
+            }
+
+            final Rectangle box = inter.getBounds();
+            int top = Integer.MAX_VALUE;
+            int bottom = Integer.MIN_VALUE;
+            boolean left = false;
+            boolean right = false;
+
+            for (Relation rel : sig.getRelations(inter, HeadStemRelation.class)) {
+                final Inter head = sig.getOppositeInter(inter, rel);
+
+                if (VectorChecker.isDrawn(head)) {
+                    top = Math.min(top, head.getCenter().y);
+                    bottom = Math.max(bottom, head.getCenter().y);
+                    left |= ((HeadStemRelation) rel).getHeadSide() == LEFT;
+                    right |= ((HeadStemRelation) rel).getHeadSide() == RIGHT;
+                }
+            }
+
+            if (left == right) {
+                continue; // No drawn head, or heads on both sides
+            }
+
+            // The stem must extend far enough on the normal side
+            final double tail = right ? (top - box.y) : ((box.y + box.height) - bottom);
+
+            if (tail < minTail) {
+                continue;
+            }
+
+            final List<Relation> foreign = new ArrayList<>();
+
+            for (Relation rel : beamRels) {
+                final double y = ((BeamStemRelation) rel).getExtensionPoint().getY();
+
+                if (right ? (y > bottom) : (y < top)) {
+                    foreign.add(rel);
+                }
+            }
+
+            // Another beam on the normal side is not required: the chord may be a quarter
+            for (Relation rel : foreign) {
+                if (inter.isVip()) {
+                    logger.info("VIP {} unlinked from a beam on its head side", inter);
+                }
+
+                sig.removeEdge(rel);
+                modifs++;
+            }
+        }
+
+        return modifs;
+    }
+
     //------------//
     // checkHeads //
     //------------//
@@ -3109,6 +3187,7 @@ public class SigReducer
 
             int modifs = 0;
 
+            modifs += checkForeignBeams();
             modifs += checkStemEndingHeads();
             deleted.addAll(contextualizeAndPurge());
 
@@ -3230,6 +3309,10 @@ public class SigReducer
     private static class Constants
             extends ConstantSet
     {
+        private final Scale.Fraction minForeignTail = new Scale.Fraction(
+                1.75,
+                "Minimum free length of a stem to unlink a beam on its head side");
+
         private final Constant.Ratio maxAlterPieceHeadGrade = new Constant.Ratio(
                 0.4,
                 "Maximum own grade of a hollow head read on the strokes of an accidental");
