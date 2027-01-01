@@ -213,6 +213,9 @@ public class SymbolsBuilder
         watch.start("addDrawnTuplets");
         addDrawnTuplets();
 
+        watch.start("joinFortes");
+        joinFortes();
+
         watch.start("dropPoorTuplets");
         dropPoorTuplets();
 
@@ -562,6 +565,56 @@ public class SymbolsBuilder
 
             if (tuplet != null) {
                 logger.debug("{} read from the PDF", tuplet);
+            }
+        }
+    }
+
+    //------------//
+    // joinFortes //
+    //------------//
+    /**
+     * Read the "fff" signs, which are too wide for a symbol: each was read as two "ff" signs, which
+     * share their middle letter.
+     */
+    private void joinFortes ()
+    {
+        final SIGraph sig = system.getSig();
+        final List<Inter> fortes = new ArrayList<>();
+
+        for (Inter inter : sig.inters(DynamicsInter.class)) {
+            if ((inter.getShape() == Shape.DYNAMICS_FF) && (inter.getGlyph() != null)) {
+                fortes.add(inter);
+            }
+        }
+
+        Collections.sort(fortes, Inters.byAbscissa);
+
+        for (int i = 0; i < fortes.size(); i++) {
+            final Inter left = fortes.get(i);
+            final Rectangle lb = left.getBounds();
+
+            for (Inter right : fortes.subList(i + 1, fortes.size())) {
+                final Rectangle rb = right.getBounds();
+                final double shift = (rb.x - lb.x) / (double) lb.width;
+
+                if ((Math.abs(rb.y - lb.y) <= (constants.maxForteDy.getValue() * lb.height))
+                        && (shift >= constants.minForteShift.getValue())
+                        && (shift <= constants.maxForteShift.getValue())) {
+                    final Glyph glyph = sheet.getGlyphIndex().registerOriginal(
+                            GlyphFactory.buildGlyph(Arrays.asList(
+                                    left.getGlyph(),
+                                    right.getGlyph())));
+                    final Inter triple = new DynamicsInter(
+                            glyph,
+                            Shape.DYNAMICS_FFF,
+                            Math.max(left.getGrade(), right.getGrade()));
+                    triple.setStaff(left.getStaff());
+                    sig.addVertex(triple);
+                    left.remove();
+                    right.remove();
+
+                    break;
+                }
             }
         }
     }
@@ -2272,6 +2325,18 @@ public class SymbolsBuilder
         private final Constant.Ratio drawnTupletGrade = new Constant.Ratio(
                 0.8,
                 "Grade given to a tuplet number that the PDF draws");
+
+        private final Constant.Ratio maxForteDy = new Constant.Ratio(
+                0.1,
+                "Maximum shift in height between the two halves of a triple forte, as a ratio of height");
+
+        private final Constant.Ratio minForteShift = new Constant.Ratio(
+                0.25,
+                "Minimum shift between the two halves of a triple forte, as a ratio of width");
+
+        private final Constant.Ratio maxForteShift = new Constant.Ratio(
+                0.55,
+                "Maximum shift between the two halves of a triple forte, as a ratio of width");
 
         private final Constant.Ratio minTupletGrade = new Constant.Ratio(
                 0.35,
