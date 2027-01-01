@@ -60,6 +60,7 @@ import org.audiveris.omr.sig.inter.Inters;
 import org.audiveris.omr.sig.inter.KeyAlterInter;
 import org.audiveris.omr.sig.inter.LedgerInter;
 import org.audiveris.omr.sig.inter.MeasureCountInter;
+import org.audiveris.omr.sig.inter.PedalInter;
 import org.audiveris.omr.sig.inter.RestInter;
 import org.audiveris.omr.sig.inter.SentenceInter;
 import org.audiveris.omr.sig.inter.SlurInter;
@@ -3046,6 +3047,22 @@ public class SigReducer
                                        Inter right)
     {
         final Class<?> oneClass = left.getClass();
+
+        // A "Ped." drawn against a low note
+        if ((left instanceof PedalInter) && ((right instanceof HeadInter)
+                || (right instanceof StemInter) || (right instanceof HeadChordInter))
+                && VectorChecker.isDrawn(left)) {
+            return true;
+        }
+
+        if ((left instanceof PedalInter) && (right instanceof PedalInter)) {
+            // A release sign may be printed over the start of the next pedal sign
+            final Rectangle one = left.getBounds();
+            final Rectangle two = right.getBounds();
+
+            return (left.getShape() != right.getShape())
+                    && ((2 * one.intersection(two).width) < Math.min(one.width, two.width));
+        }
 
         if (right instanceof AbstractBeamInter) {
             for (Class<?> classe : beamCompClasses) {
