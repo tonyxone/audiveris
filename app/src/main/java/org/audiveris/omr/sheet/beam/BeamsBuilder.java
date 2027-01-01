@@ -43,9 +43,11 @@ import org.audiveris.omr.sheet.Picture;
 import static org.audiveris.omr.sheet.ProcessingSwitch.smallBeams;
 import org.audiveris.omr.sheet.Scale;
 import org.audiveris.omr.sheet.Sheet;
+import org.audiveris.omr.sheet.Staff;
 import org.audiveris.omr.sheet.SystemInfo;
 import org.audiveris.omr.sheet.stem.HeadLinker;
 import org.audiveris.omr.sheet.stem.StemsRetriever;
+import org.audiveris.omr.sheet.vector.VectorBeams;
 import org.audiveris.omr.sig.SIGraph;
 import org.audiveris.omr.sig.inter.AbstractBeamInter;
 import org.audiveris.omr.sig.inter.AbstractBeamInter.Impacts;
@@ -92,6 +94,7 @@ import java.util.Iterator;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Set;
+import java.util.stream.Stream;
 
 /**
  * Class <code>BeamsBuilder</code> is in charge, at system level, of retrieving the possible
@@ -279,8 +282,82 @@ public class BeamsBuilder
         sortedBeamSpots.removeAll(assignedSpots);
         buildHooks();
 
+        // Add the beams drawn by a vector PDF but not found
+        addDrawnBeams();
+
         // Group system beams into beam groups
         BeamGroupInter.populateSystem(system);
+    }
+
+    //---------------//
+    // addDrawnBeams //
+    //---------------//
+    /**
+     * Add the standard beams and hooks that a vector PDF draws but that were not found.
+     * <p>
+     * Beams close to one another merge into a single spot, as the three beams of La Campanella
+     * (page 5), and so does a hook between a beam and another hook, as in the double dotted
+     * rhythm of the second movement of Beethoven's Appassionata.
+     */
+    private void addDrawnBeams ()
+    {
+        final List<VectorBeams.Beam> drawn = new ArrayList<>();
+
+        for (VectorBeams.Beam beam : VectorBeams.of(sheet)) {
+            final Line2D m = beam.median();
+            final Staff staff = sheet.getStaffManager().getClosestStaff(
+                    new Point2D.Double((m.getX1() + m.getX2()) / 2, (m.getY1() + m.getY2()) / 2));
+
+            if (!beam.small() && (staff != null) && (staff.getSystem() == system)) {
+                drawn.add(beam);
+            }
+        }
+
+        final List<Inter> found = sig.inters(AbstractBeamInter.class);
+
+        for (VectorBeams.Beam beam : drawn) {
+            if (found.stream().anyMatch(b -> beam.isSameAs(((AbstractBeamInter) b).getMedian()))) {
+                continue;
+            }
+
+            final Line2D median = beam.median();
+            final double height = sheet.getScale().getBeamThickness();
+            final Impacts impacts = new Impacts(1, 1, 1, 1, 1, 1);
+            final AbstractBeamInter added = beam.isHook(stdParams.maxHookWidth)
+                    ? new BeamHookInter(impacts, median, height)
+                    : new BeamInter(impacts, median, height);
+
+            removeMerged(found, added, drawn);
+            registerBeam(added);
+            logger.debug("Drawn beam added {}", added);
+        }
+    }
+
+    //--------------//
+    // removeMerged //
+    //--------------//
+    /**
+     * Remove what was found at the place of a drawn beam and is not drawn: it was made of several
+     * beams merged together.
+     *
+     * @param found the beams found on the image
+     * @param added the drawn beam to add
+     * @param drawn all the drawn beams
+     */
+    private void removeMerged (Collection<Inter> found,
+                               AbstractBeamInter added,
+                               List<VectorBeams.Beam> drawn)
+    {
+        for (Inter inter : found) {
+            final AbstractBeamInter old = (AbstractBeamInter) inter;
+
+            if (!old.isRemoved() && old.getBounds().intersects(added.getBounds())
+                    && AreaUtil.intersection(old.getArea(), added.getArea()) && drawn.stream()
+                            .noneMatch(d -> d.isSameAs(old.getMedian()))) {
+                logger.debug("{} replaced by drawn beams", old);
+                old.remove();
+            }
+        }
     }
 
     //---------------//
@@ -312,6 +389,13 @@ public class BeamsBuilder
 
         for (CueAggregate aggregate : aggregates) {
             aggregate.process(spots);
+        }
+
+        // A beam may join stems up and stems down
+        for (Inter inter : sig.inters(AbstractBeamInter.class)) {
+            if ((inter instanceof SmallBeamInter) || (inter instanceof BeamHookInter)) {
+                VectorBeams.linkStems((AbstractBeamInter) inter, true);
+            }
         }
 
         chooseSmallOrStandardBeams();
@@ -1516,6 +1600,11 @@ public class BeamsBuilder
 
             while (!toVisit.isEmpty()) {
                 final Inter beam = toVisit.remove();
+
+                if ((beam instanceof BeamHookInter) && VectorBeams.isDrawn(beam)) {
+                    continue; // There are no small hooks: it goes with either kind of beams
+                }
+
                 final boolean isSmall = beam instanceof SmallBeamInter;
 
                 if (!(isSmall ? smalls : standards).add(beam)) {
@@ -1674,7 +1763,8 @@ public class BeamsBuilder
             CueAggregate aggregate = null;
 
             for (CueAggregate ag : aggregates) {
-                if (ag.bounds.intersects(headBox) && !ag.isOpposite(dir)) {
+                if ((ag.bounds.intersects(headBox) || ag.sharesDrawnBeam(stem)) && !ag
+                        .isOpposite(dir)) {
                     aggregate = ag;
 
                     break;
@@ -2637,6 +2727,8 @@ public class BeamsBuilder
                 }
             }
 
+            addDrawnCueBeams(beams);
+
             // Leave alone the beams of standard notes
             for (Inter standard : sig.inters(BeamInter.class)) {
                 if (!standard.isRemoved() && hasStandardNotes(standard)) {
@@ -2670,6 +2762,54 @@ public class BeamsBuilder
                     }
                 }
             }
+        }
+
+        /**
+         * Add the beams that a vector PDF draws on the stems of this aggregate but that were not
+         * found. Their height says nothing on a page with small notes only.
+         *
+         * @param beams (input/output) the beams found
+         */
+        private void addDrawnCueBeams (List<Inter> beams)
+        {
+            final List<VectorBeams.Beam> drawn = VectorBeams.of(sheet).stream().filter(
+                    b -> stems.stream().anyMatch(s -> b.hasStem(s.getBounds()))).toList();
+
+            for (VectorBeams.Beam beam : drawn) {
+                // Perhaps in another aggregate, whose stems go the other way
+                if (Stream.concat(
+                        sig.inters(SmallBeamInter.class).stream(),
+                        sig.inters(BeamHookInter.class).stream()).anyMatch(
+                                b -> beam.isSameAs(((AbstractBeamInter) b).getMedian()))) {
+                    continue;
+                }
+
+                final Impacts impacts = new Impacts(1, 1, 1, 1, 1, 1);
+                final Line2D median = beam.median();
+                final double height = stdParams.typicalHeight;
+                final AbstractBeamInter added = beam.isHook(stdParams.maxHookWidth)
+                        ? new BeamHookInter(impacts, median, height)
+                        : new SmallBeamInter(impacts, median, height);
+                removeMerged(beams, added, drawn);
+                beams.removeIf(Inter::isRemoved);
+                registerBeam(added);
+                VectorBeams.linkStems(added, true);
+                beams.add(added);
+                logger.debug("Drawn cue beam added {}", added);
+            }
+        }
+
+        /**
+         * Tell whether a vector PDF draws a beam from the provided stem to one of this aggregate.
+         *
+         * @param stem the stem of another head
+         * @return true if so
+         */
+        private boolean sharesDrawnBeam (Inter stem)
+        {
+            return VectorBeams.of(sheet).stream().anyMatch(
+                    b -> b.hasStem(stem.getBounds()) && stems.stream().anyMatch(
+                            s -> b.hasStem(s.getBounds())));
         }
 
         @Override

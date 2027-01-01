@@ -35,6 +35,7 @@ import org.audiveris.omr.sheet.Staff;
 import org.audiveris.omr.sheet.SystemInfo;
 import org.audiveris.omr.sheet.rhythm.Measure;
 import org.audiveris.omr.sheet.stem.BeamLinker;
+import org.audiveris.omr.sheet.vector.VectorBeams;
 import org.audiveris.omr.sheet.vector.VectorSymbols;
 import org.audiveris.omr.sheet.vector.VectorChecker;
 import org.audiveris.omr.sig.inter.AbstractBeamInter;
@@ -789,6 +790,12 @@ public class SigReducer
 
         for (Inter inter : beams) {
             final BeamInter beam = (BeamInter) inter;
+            VectorBeams.unlinkCrossingStems(beam);
+
+            if ((beam.getStemOn(BeamPortion.LEFT) == null) || (beam.getStemOn(
+                    BeamPortion.RIGHT) == null)) {
+                VectorBeams.linkStems(beam, false);
+            }
 
             if (((beam.getStemOn(BeamPortion.LEFT) != null) || (beam.getStemOn(BeamPortion.RIGHT)
                     != null)) && beam.canLackOneEndStem()) {
@@ -985,6 +992,13 @@ public class SigReducer
         final List<Inter> inters = sig.inters(BeamHookInter.class);
 
         for (Inter inter : inters) {
+            final BeamHookInter hook = (BeamHookInter) inter;
+
+            if ((hook.getStemOn(BeamPortion.LEFT) == null) && (hook.getStemOn(
+                    BeamPortion.RIGHT) == null)) {
+                VectorBeams.linkStems(hook, false);
+            }
+
             BeamPortion sidePortion = null;
 
             for (Relation rel : sig.getRelations(inter, BeamStemRelation.class)) {
