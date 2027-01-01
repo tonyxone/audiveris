@@ -28,6 +28,7 @@ import org.audiveris.omr.math.Rational;
 import static org.audiveris.omr.math.Rational.THREE_OVER_TWO;
 import static org.audiveris.omr.math.Rational.TWO_OVER_THREE;
 import static org.audiveris.omr.math.Rational.ZERO;
+import org.audiveris.omr.sheet.DurationFactor;
 import org.audiveris.omr.sheet.Part;
 import org.audiveris.omr.sheet.ProcessingSwitch;
 import org.audiveris.omr.sheet.Scale;
@@ -63,6 +64,7 @@ import java.util.Iterator;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map.Entry;
+import java.util.Map;
 import java.util.Set;
 import java.util.TreeMap;
 import static java.util.stream.Collectors.toList;
@@ -128,6 +130,9 @@ public class MeasureRhythm
     /** Groups of chords to read as implicit tuplets from the start. */
     private final List<List<AbstractChordInter>> forcedGroups;
 
+    /** The tuplet factor of some forced groups, told by a printed number. */
+    private final Map<List<AbstractChordInter>, DurationFactor> forcedFactors;
+
     /** Whether a leftovers timing gave a chord the time of a chord timed after it. */
     private boolean timedLate;
 
@@ -167,7 +172,13 @@ public class MeasureRhythm
                           int[] tuning,
                           boolean implicit)
     {
-        this(measure, tuning, implicit, Collections.emptyList(), false);
+        this(
+                measure,
+                tuning,
+                implicit,
+                Collections.emptyList(),
+                Collections.emptyMap(),
+                false);
     }
 
     /**
@@ -179,16 +190,19 @@ public class MeasureRhythm
      * @param implicit false for no implicit tuplets in this measure, whatever the switch
      * @param forced   the groups of chords to read as implicit tuplets, ignored without
      *                 implicit tuplets
+     * @param factors  the factor of the groups with a printed number, by identity
      * @param strict   true to map each chord to the voice ending first after the previous slot
      */
     public MeasureRhythm (Measure measure,
                           int[] tuning,
                           boolean implicit,
                           List<List<AbstractChordInter>> forced,
+                          Map<List<AbstractChordInter>, DurationFactor> factors,
                           boolean strict)
     {
         this.measure = measure;
         forcedGroups = forced;
+        forcedFactors = factors;
         this.strict = strict;
 
         final Part part = measure.getPart();
@@ -561,7 +575,8 @@ public class MeasureRhythm
                 if (bgLast != null) {
                     BeamGroupInter bgFirst = group.get(0).getBeamGroup();
 
-                    if (bgFirst == bgLast) {
+                    if ((bgFirst == bgLast) && (tuplet.getShape() != Shape.TUPLET_OTHER)
+                            && (prevTuplet.getShape() != Shape.TUPLET_OTHER)) {
                         logger.debug("Merge {} with {}", prevTuplet, tuplet);
                         removeTuplet(prevTuplet);
                         removeTuplet(tuplet);
@@ -623,13 +638,20 @@ public class MeasureRhythm
         if (tupletGenerator != null) {
             for (List<AbstractChordInter> group : forcedGroups) {
                 // A pair is a duplet, five are a quintuplet
-                forcedTuplets.add(tupletGenerator.generateOneTuplet(
+                final DurationFactor factor = forcedFactors.get(group);
+                final TupletInter tuplet = tupletGenerator.generateOneTuplet(
                         group,
                         switch (group.size()) {
                             case 2 -> Shape.TUPLET_TWO;
                             case 5 -> Shape.TUPLET_FIVE;
-                            default -> null;
-                        }));
+                            default -> (factor != null) ? Shape.TUPLET_OTHER : null;
+                        });
+
+                if ((factor != null) && tuplet.isImplicit()) {
+                    tuplet.setDurationFactor(factor);
+                }
+
+                forcedTuplets.add(tuplet);
             }
         }
 

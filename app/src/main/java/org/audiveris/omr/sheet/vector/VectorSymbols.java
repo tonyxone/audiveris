@@ -304,6 +304,7 @@ public class VectorSymbols
         OCTAVE,
         FLAG,
         TUPLET,
+        TUPLET_NUMBER,
         ORNAMENT,
         FERMATA,
         ARTICULATION,
@@ -388,7 +389,25 @@ public class VectorSymbols
         PEDAL_DOWN(Category.PEDAL),
         PEDAL_UP(Category.PEDAL),
         /** A parenthesis around a head or an accidental. */
-        PARENTHESIS(Category.PARENTHESIS);
+        PARENTHESIS(Category.PARENTHESIS),
+        TUPLET_4(Category.TUPLET_NUMBER),
+        TUPLET_5(Category.TUPLET_NUMBER),
+        TUPLET_7(Category.TUPLET_NUMBER),
+        TUPLET_9(Category.TUPLET_NUMBER),
+        TUPLET_10(Category.TUPLET_NUMBER),
+        TUPLET_11(Category.TUPLET_NUMBER),
+        TUPLET_12(Category.TUPLET_NUMBER),
+        TUPLET_13(Category.TUPLET_NUMBER),
+        TUPLET_14(Category.TUPLET_NUMBER),
+        TUPLET_16(Category.TUPLET_NUMBER),
+        TUPLET_17(Category.TUPLET_NUMBER),
+        TUPLET_18(Category.TUPLET_NUMBER),
+        TUPLET_19(Category.TUPLET_NUMBER),
+        TUPLET_20(Category.TUPLET_NUMBER),
+        TUPLET_21(Category.TUPLET_NUMBER),
+        TUPLET_22(Category.TUPLET_NUMBER),
+        TUPLET_23(Category.TUPLET_NUMBER),
+        TUPLET_24(Category.TUPLET_NUMBER);
 
         /** The letters of the dynamic kinds, in their order. */
         private static final String DYNAMIC_LETTERS = "pmfrsz";
@@ -398,6 +417,12 @@ public class VectorSymbols
         Kind (Category category)
         {
             this.category = category;
+        }
+
+        /** The count of notes told by a tuplet number, other than 3 and 6. */
+        public int tupletNumber ()
+        {
+            return Integer.parseInt(name().substring("TUPLET_".length()));
         }
 
         /** The value of a time digit. */
@@ -1018,6 +1043,21 @@ public class VectorSymbols
             }
         }
 
+        //------------------//
+        // tupletNumberKind //
+        //------------------//
+        private static Kind tupletNumberKind (String value)
+        {
+            for (Kind kind : Kind.values()) {
+                if ((kind.category == Category.TUPLET_NUMBER) && kind.name().equals(
+                        "TUPLET_" + value)) {
+                    return kind;
+                }
+            }
+
+            return null;
+        }
+
         //-----------//
         // endOctave //
         //-----------//
@@ -1033,7 +1073,7 @@ public class VectorSymbols
                     case "15" -> Kind.OCTAVE_15_BARE;
                     case "3" -> Kind.TUPLET_3;
                     case "6" -> Kind.TUPLET_6;
-                    default -> null;
+                    default -> tupletNumberKind(octave.toString());
                 };
 
                 if (kind != null) {

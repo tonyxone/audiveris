@@ -100,8 +100,8 @@ public class ChordTupletRelation
     private double getTupletCoeff (Shape shape)
     {
         return switch (shape) {
-            case TUPLET_THREE, TUPLET_TWO, TUPLET_FIVE -> constants.tupletThreeSupportCoeff
-                    .getValue();
+            case TUPLET_THREE, TUPLET_TWO, TUPLET_FIVE, TUPLET_OTHER ->
+                    constants.tupletThreeSupportCoeff.getValue();
             case TUPLET_SIX -> constants.tupletSixSupportCoeff.getValue();
             default -> throw new IllegalArgumentException("Illegal tuplet shape " + shape);
         };

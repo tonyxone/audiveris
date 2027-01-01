@@ -451,6 +451,7 @@ public enum Shape
     MULTIPLE_REST_RIGHT("Multiple measure rest right"),
     TUPLET_TWO("Duplet, inferred where a compound time needs it"),
     TUPLET_FIVE("Quintuplet, inferred where five equal notes fill the time of four"),
+    TUPLET_OTHER("Tuplet of another count of notes, told by the number a PDF draws"),
 
     //
     // Key signatures ---

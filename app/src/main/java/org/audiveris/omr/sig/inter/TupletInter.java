@@ -48,6 +48,7 @@ import java.util.Collections;
 import java.util.List;
 import java.util.SortedSet;
 
+import javax.xml.bind.annotation.XmlAttribute;
 import javax.xml.bind.annotation.XmlRootElement;
 
 /**
@@ -69,6 +70,14 @@ public class TupletInter
     private static final Logger logger = LoggerFactory.getLogger(TupletInter.class);
 
     //~ Instance fields ----------------------------------------------------------------------------
+
+    /** Actual count of notes, when not told by the shape. */
+    @XmlAttribute(name = "actual-notes")
+    private Integer actualNotes;
+
+    /** Normal count of notes, when not told by the shape. */
+    @XmlAttribute(name = "normal-notes")
+    private Integer normalNotes;
 
     // Factor lazily computed
     private DurationFactor durationFactor;
@@ -195,10 +204,27 @@ public class TupletInter
     public DurationFactor getDurationFactor ()
     {
         if (durationFactor == null) {
-            durationFactor = getFactor(shape);
+            durationFactor = ((actualNotes != null) && (normalNotes != null))
+                    ? new DurationFactor(normalNotes, actualNotes)
+                    : getFactor(shape);
         }
 
         return durationFactor;
+    }
+
+    //-------------------//
+    // setDurationFactor //
+    //-------------------//
+    /**
+     * Assign a factor which is not told by the tuplet shape.
+     *
+     * @param factor the factor to assign
+     */
+    public void setDurationFactor (DurationFactor factor)
+    {
+        durationFactor = factor;
+        normalNotes = factor.actualNum;
+        actualNotes = factor.actualDen;
     }
 
     //----------//
