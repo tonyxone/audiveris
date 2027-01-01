@@ -641,6 +641,48 @@ public class StemsRetriever
     }
 
     //-----------//
+    // linkDrawn //
+    //-----------//
+    /**
+     * Last chance to link a head drawn by the PDF.
+     * <p>
+     * A shorter stem is accepted. And the template of a hollow head may be too narrow to reach the
+     * stem (Beethoven's Sonate pathetique, page 5), hence a second trial with the drawn bounds.
+     *
+     * @param head the head with no stem
+     * @return true if linked
+     */
+    private boolean linkDrawn (HeadInter head)
+    {
+        final double ratio = constants.drawnStemTailRatio.getValue();
+
+        if (head.getLinker().linkDrawn(system.getProfile(), ratio)) {
+            return true;
+        }
+
+        final Rectangle oldBounds = head.getBounds();
+        final Rectangle drawnBounds = VectorChecker.drawnHeadBounds(head);
+
+        if ((drawnBounds == null) || (drawnBounds.width <= oldBounds.width)) {
+            return false;
+        }
+
+        final HeadLinker oldLinker = head.getLinker();
+        head.setBounds(drawnBounds);
+        head.setLinker(new HeadLinker(head, this));
+        head.getLinker().inspectCLinkers();
+
+        if (head.getLinker().linkDrawn(system.getProfile(), ratio)) {
+            return true;
+        }
+
+        head.setBounds(oldBounds);
+        head.setLinker(oldLinker);
+
+        return false;
+    }
+
+    //-----------//
     // linkStems //
     //-----------//
     /**
@@ -693,10 +735,8 @@ public class StemsRetriever
         watch.start("Heads linking phase 3");
         for (HeadInter head : unlinkedHeads) {
             if (!sig.hasRelation(head, HeadStemRelation.class) && VectorChecker.isDrawn(head)
-                    && head.getLinker().linkDrawn(
-                            system.getProfile(),
-                            constants.drawnStemTailRatio.getValue())) {
-                logger.debug("{} drawn by the PDF, linked to a short stem", head);
+                    && linkDrawn(head)) {
+                logger.debug("{} drawn by the PDF, linked at last", head);
             }
         }
     }

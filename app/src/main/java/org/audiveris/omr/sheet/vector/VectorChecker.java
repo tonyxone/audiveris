@@ -608,6 +608,42 @@ public abstract class VectorChecker
         return false;
     }
 
+    //-----------------//
+    // drawnHeadBounds //
+    //-----------------//
+    /**
+     * Report the bounds of the head that the PDF draws at the center of a recognized head.
+     *
+     * @param head the recognized head
+     * @return the drawn bounds, or null if the PDF draws no such head there
+     */
+    public static Rectangle drawnHeadBounds (Inter head)
+    {
+        final Sheet sheet = head.getSig().getSystem().getSheet();
+        final Kind kind = kindOf(head);
+
+        if (kind == null) {
+            return null;
+        }
+
+        final double margin = sheet.getScale().toPixelsDouble(constants.centerMargin);
+        final Point center = head.getCenter();
+        final Rectangle2D spot = new Rectangle2D.Double(
+                center.x - margin,
+                center.y - margin,
+                2 * margin,
+                2 * margin);
+
+        for (Symbol symbol : VectorSymbols.of(sheet).intersected(kind.category, spot)) {
+            if ((symbol.kind() == kind) && isCentered(center, symbol, margin)
+                    && sizeFits(head, symbol)) {
+                return symbol.bounds().getBounds();
+            }
+        }
+
+        return null;
+    }
+
     //---------//
     // isDrawn //
     //---------//
