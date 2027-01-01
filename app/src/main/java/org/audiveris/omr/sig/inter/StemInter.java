@@ -47,6 +47,7 @@ import org.audiveris.omr.sig.relation.HeadHeadRelation;
 import org.audiveris.omr.sig.relation.HeadStemRelation;
 import org.audiveris.omr.sig.relation.Link;
 import org.audiveris.omr.sig.relation.Relation;
+import org.audiveris.omr.sig.relation.StemAlignmentRelation;
 import org.audiveris.omr.sig.relation.StemPortion;
 import static org.audiveris.omr.sig.relation.StemPortion.STEM_BOTTOM;
 import static org.audiveris.omr.sig.relation.StemPortion.STEM_MIDDLE;
@@ -282,6 +283,33 @@ public class StemInter
      * @return the stem direction
      */
     public int computeDirection ()
+    {
+        final int dir = computeOwnDirection();
+
+        if (dir != 0) {
+            return dir;
+        }
+
+        // The heads of two voices may share one stem, which was then split in two stems
+        for (Relation rel : sig.getRelations(this, StemAlignmentRelation.class)) {
+            final StemInter twin = (StemInter) sig.getOppositeInter(this, rel);
+
+            if (getBounds().intersects(twin.getBounds())) {
+                final int twinDir = twin.computeOwnDirection();
+
+                if (twinDir != 0) {
+                    return twinDir;
+                }
+            }
+        }
+
+        return 0;
+    }
+
+    //---------------------//
+    // computeOwnDirection //
+    //---------------------//
+    private int computeOwnDirection ()
     {
         Scale scale = sig.getSystem().getSheet().getScale();
         final Line2D stemLine = computeExtendedLine();
