@@ -203,11 +203,12 @@ public class RestInter
             return (center.x > left) && (center.x <= right); // Away from left, include right
         });
 
+        final int pieceMargin = system.getSheet().getScale().toPixels(constants.restPieceMargin);
         final List<Inter> pieces = new ArrayList<>();
 
         for (Inter chord : measureChords) {
             // A small chord made of the strokes of the rest itself does not count
-            if ((chord instanceof SmallChordInter) && isPieceOf(chord, glyphBox)) {
+            if ((chord instanceof SmallChordInter) && isPieceOf(chord, glyphBox, pieceMargin)) {
                 pieces.add(chord);
 
                 continue;
@@ -285,19 +286,21 @@ public class RestInter
     // isPieceOf //
     //-----------//
     /**
-     * Report whether a chord lies within the box of a rest glyph, give or take a pixel or two.
+     * Report whether a chord lies within the box of a rest glyph, within a margin.
      * <p>
      * On a scan, the strokes of a quarter rest fit small heads on a short stem.
      *
      * @param chord    the chord to check
      * @param glyphBox the rest glyph bounds
+     * @param margin   the margin around the rest glyph, in pixels
      * @return true if so
      */
     private static boolean isPieceOf (Inter chord,
-                                      Rectangle glyphBox)
+                                      Rectangle glyphBox,
+                                      int margin)
     {
         final Rectangle box = new Rectangle(glyphBox);
-        box.grow(constants.restPieceMargin.getValue(), constants.restPieceMargin.getValue());
+        box.grow(margin, margin);
 
         return box.contains(chord.getBounds());
     }
@@ -408,9 +411,8 @@ public class RestInter
                 0.6,
                 "Minimum grade of a rest to take the small chords made of its strokes");
 
-        private final Constant.Integer restPieceMargin = new Constant.Integer(
-                "pixels",
-                2,
+        private final Scale.Fraction restPieceMargin = new Scale.Fraction(
+                0.2,
                 "Margin around a rest glyph for a small chord to be a piece of it");
 
         private final Scale.Fraction minInterChordDx = new Scale.Fraction(
