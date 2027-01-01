@@ -295,7 +295,7 @@ public class ChordSplitter
      * Process the provided stem (either the rootStem or a subStem) with its
      * related partitions.
      *
-     * @param stem       the (sub?) stem to split
+     * @param stem       the (sub?) stem to split, null for whole heads
      * @param partitions the partitions related to the provided stem
      */
     private void processStem (StemInter stem,
@@ -305,7 +305,10 @@ public class ChordSplitter
             // One sub-chord per partition
             HeadChordInter ch = new HeadChordInter(chord.getGrade());
             sig.addVertex(ch);
-            ch.setStem(stem);
+
+            if (stem != null) {
+                ch.setStem(stem);
+            }
 
             for (HeadInter head : partition) {
                 // Switch partition heads to sub-chord
@@ -376,8 +379,8 @@ public class ChordSplitter
                 processStem(rootStem, allPartitions); // Shared mode
             }
         } else {
-            // No stem involved, hence dispatch the whole heads
-            // TODO: to be implemented
+            // No stem involved, hence one sub-chord of whole heads for each partition
+            processStem(null, allPartitions);
         }
 
         chord.remove();

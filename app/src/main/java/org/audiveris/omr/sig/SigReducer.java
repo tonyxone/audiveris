@@ -312,6 +312,11 @@ public class SigReducer
 
             // Exclusion between stem and each intersected (non-linked) head
             for (Inter ih : intersectedHeads) {
+                // A whole note that the PDF draws may touch the stem of another voice
+                if (ShapeSet.StemLessHeads.contains(ih.getShape()) && VectorChecker.isDrawn(ih)) {
+                    continue;
+                }
+
                 sig.insertExclusion(stem, ih, Exclusion.ExclusionCause.OVERLAP);
             }
 
@@ -1766,6 +1771,17 @@ public class SigReducer
             left.decrease(1.0);
         }
 
+        // Of two heads of different kinds at the same place, the PDF draws one only: a whole note
+        // against a beam looks like a black head on a stem (Beethoven's Moonlight, page 2)
+        if ((left instanceof HeadInter) && (right instanceof HeadInter)
+                && (left.getShape() != right.getShape())) {
+            final boolean leftDrawn = VectorChecker.isDrawn(left);
+
+            if (leftDrawn != VectorChecker.isDrawn(right)) {
+                (leftDrawn ? right : left).decrease(1.0);
+            }
+        }
+
         // If there is no support between left & right, insert an exclusion
         final SIGraph leftSig = left.getSig();
 
@@ -3046,6 +3062,13 @@ public class SigReducer
                                        Inter right)
     {
         final Class<?> oneClass = left.getClass();
+
+        // A whole note may touch the stem or the beam of another voice (Beethoven's Moonlight, page 2)
+        if ((left instanceof HeadInter) && ShapeSet.StemLessHeads.contains(left.getShape())
+                && ((right instanceof StemInter) || (right instanceof AbstractBeamInter))
+                && VectorChecker.isDrawn(left)) {
+            return true;
+        }
 
         if (right instanceof AbstractBeamInter) {
             for (Class<?> classe : beamCompClasses) {
