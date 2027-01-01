@@ -2130,6 +2130,17 @@ public class SymbolsBuilder
         subGraph = GlyphCluster.getSubGraph(subSet, systemGraph, true);
         new GlyphCluster(new SymbolAdapter(subGraph), GlyphGroup.SYMBOL).decompose();
 
+        // A "ppp" in one piece is wider than the limit set for compounds: with any other glyph
+        // nearby, such as a staccato dot (Debussy's preludes, page 4, on a scan), it was not tried
+        for (Glyph glyph : subSet) {
+            final int width = glyph.getWidth();
+
+            if ((width > params.maxSymbolWidth) && (width <= params.maxLoneSymbolWidth)
+                    && (topShape(glyph) == Shape.DYNAMICS_PPP)) {
+                evaluateGlyph(glyph);
+            }
+        }
+
         // A lighter part stuck to a heavy one may belong to it, as the dots of a bass clef do to
         // its body (Chopin's etude op.10 no.5, bar 83 on a scan): each heavy part is read once
         // more, together with the lighter parts stuck to it. Only clefs and flags are kept from
@@ -2499,6 +2510,10 @@ public class SymbolsBuilder
                 4.0,
                 "Maximum width for a symbol");
 
+        private final Scale.Fraction maxLoneSymbolWidth = new Scale.Fraction(
+                5.6,
+                "Maximum width for a symbol made of a single glyph");
+
         private final Scale.Fraction maxSymbolHeight = new Scale.Fraction(
                 10.0,
                 "Maximum height for a symbol (when found within staff abscissa range)");
@@ -2518,6 +2533,8 @@ public class SymbolsBuilder
 
         final int maxSymbolWidth;
 
+        final int maxLoneSymbolWidth;
+
         final int maxSymbolHeight;
 
         final int smallChordMargin;
@@ -2531,6 +2548,7 @@ public class SymbolsBuilder
             maxGap = scale.toPixelsDouble(constants.maxGap);
             maxStuckGap = scale.toPixelsDouble(constants.maxStuckGap);
             maxSymbolWidth = scale.toPixels(constants.maxSymbolWidth);
+            maxLoneSymbolWidth = scale.toPixels(constants.maxLoneSymbolWidth);
             maxSymbolHeight = scale.toPixels(constants.maxSymbolHeight);
             smallChordMargin = scale.toPixels(constants.smallChordMargin);
             minWeight = scale.toPixels(constants.minWeight);
