@@ -45,12 +45,14 @@ import org.audiveris.omr.sig.inter.AbstractPitchedInter;
 import org.audiveris.omr.sig.inter.AbstractTimeInter;
 import org.audiveris.omr.sig.inter.AlterInter;
 import org.audiveris.omr.sig.inter.ArpeggiatoInter;
+import org.audiveris.omr.sig.inter.ArticulationInter;
 import org.audiveris.omr.sig.inter.AugmentationDotInter;
 import org.audiveris.omr.sig.inter.BarlineInter;
 import org.audiveris.omr.sig.inter.BeamGroupInter;
 import org.audiveris.omr.sig.inter.BeamHookInter;
 import org.audiveris.omr.sig.inter.BeamInter;
 import org.audiveris.omr.sig.inter.ClefInter;
+import org.audiveris.omr.sig.inter.DynamicsInter;
 import org.audiveris.omr.sig.inter.EnsembleHelper;
 import org.audiveris.omr.sig.inter.FretInter;
 import org.audiveris.omr.sig.inter.HeadChordInter;
@@ -3046,6 +3048,13 @@ public class SigReducer
                                        Inter right)
     {
         final Class<?> oneClass = left.getClass();
+
+        // An accent may be printed across a dynamics mark (Zimmer's Interstellar, page 4)
+        if ((((left instanceof DynamicsInter) && (right instanceof ArticulationInter))
+                || ((left instanceof ArticulationInter) && (right instanceof DynamicsInter)))
+                && VectorChecker.isDrawn((left instanceof ArticulationInter) ? left : right)) {
+            return true;
+        }
 
         if (right instanceof AbstractBeamInter) {
             for (Class<?> classe : beamCompClasses) {
