@@ -21,6 +21,7 @@
 // </editor-fold>
 package org.audiveris.omr.sig.inter;
 
+import org.audiveris.omr.constant.ConstantSet;
 import org.audiveris.omr.glyph.Glyph;
 import org.audiveris.omr.glyph.Shape;
 import org.audiveris.omr.math.GeoOrder;
@@ -65,6 +66,8 @@ public class AugmentationDotInter
         extends AbstractInter
 {
     //~ Static fields/initializers -----------------------------------------------------------------
+
+    private static final Constants constants = new Constants();
 
     private static final Logger logger = LoggerFactory.getLogger(AugmentationDotInter.class);
 
@@ -506,6 +509,93 @@ public class AugmentationDotInter
         return (!links.isEmpty()) ? links.get(0) : null;
     }
 
+    //----------------------//
+    // lookupColumnHeadLink //
+    //----------------------//
+    /**
+     * Look up for a head this dot may augment, past the notes of other voices.
+     * <p>
+     * When several voices have their heads side by side, all their dots are set in one column
+     * right of the last head, hence far from the first head (Bach's Chaconne, BWV 1004, page 5).
+     *
+     * @param systemHeadChords system head chords, sorted by abscissa
+     * @param system           containing system
+     * @return a link or null
+     */
+    public Link lookupColumnHeadLink (List<Inter> systemHeadChords,
+                                      SystemInfo system)
+    {
+        final Scale scale = system.getSheet().getScale();
+        final Point dotCenter = getCenter();
+        final MeasureStack dotStack = system.getStackAt(dotCenter);
+
+        if (dotStack == null) {
+            return null;
+        }
+
+        final int profile = system.getProfile();
+        final int maxDx = scale.toPixels(constants.maxColumnDx);
+        final int maxDy = scale.toPixels(AugmentationRelation.getYGapMaximum(profile));
+        final Rectangle luBox = new Rectangle(
+                dotCenter.x - maxDx,
+                dotCenter.y - maxDy,
+                maxDx,
+                2 * maxDy);
+        final Rectangle column = new Rectangle(
+                dotCenter.x - maxDx,
+                dotCenter.y - (2 * maxDx),
+                maxDx,
+                4 * maxDx);
+        final List<HeadInter> heads = new ArrayList<>();
+
+        for (Inter chord : dotStack.filter(
+                Inters.intersectedInters(systemHeadChords, GeoOrder.BY_ABSCISSA, column))) {
+            for (Inter note : ((HeadChordInter) chord).getNotes()) {
+                final int right = note.getCenterRight().x;
+
+                if ((right < dotCenter.x) && (right >= (dotCenter.x - maxDx))) {
+                    heads.add((HeadInter) note);
+                }
+            }
+        }
+
+        HeadInter best = null;
+        double bestDy = Double.MAX_VALUE;
+
+        for (HeadInter head : heads) {
+            final Rectangle box = head.getBounds();
+            final double dy = Math.abs(head.getCenter().y - dotCenter.y);
+
+            if ((dy > maxDy) || !GeoUtil.yEmbraces(luBox, head.getCenter().y)
+                    || (head.getFirstAugmentationDot() != null)) {
+                continue;
+            }
+
+            // There must be the head of another voice, next to this one
+            final boolean beside = heads.stream().anyMatch(
+                    other -> (other.getChord() != head.getChord())
+                            && (other.getCenter().x > head.getCenter().x)
+                            && (other.getBounds().x <= (box.x + (2 * box.width))));
+
+            if (beside && ((dy < bestDy) || ((dy == bestDy) && (head.getCenter().x > best
+                    .getCenter().x)))) {
+                best = head;
+                bestDy = dy;
+            }
+        }
+
+        if (best == null) {
+            return null;
+        }
+
+        // The actual distance says nothing here, so let's use the one of a plain dot
+        final double xGap = AugmentationRelation.getXOutGapMinimum(profile).getValue();
+        final AugmentationRelation rel = new AugmentationRelation();
+        rel.setOutGaps(xGap, scale.pixelsToFrac(bestDy), profile);
+
+        return (rel.getGrade() >= rel.getMinGrade()) ? new Link(best, rel, true) : null;
+    }
+
     //------------//
     // lookupLink //
     //------------//
@@ -844,5 +934,18 @@ public class AugmentationDotInter
                                        int maxDy)
     {
         return new Rectangle(dotCenter.x - maxDx, dotCenter.y - maxDy, maxDx, 2 * maxDy);
+    }
+
+    //~ Inner Classes ------------------------------------------------------------------------------
+
+    //-----------//
+    // Constants //
+    //-----------//
+    private static class Constants
+            extends ConstantSet
+    {
+        private final Scale.Fraction maxColumnDx = new Scale.Fraction(
+                4.0,
+                "Maximum horizontal gap between a dot and a head, past the heads of other voices");
     }
 }
