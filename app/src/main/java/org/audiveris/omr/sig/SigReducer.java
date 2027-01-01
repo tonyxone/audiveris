@@ -1387,6 +1387,7 @@ public class SigReducer
             final HeadInter head = (HeadInter) inter;
 
             if ((Math.abs(head.getCenter().y - yHead) > maxDy) //
+                    || ShapeSet.StemLessHeads.contains(head.getShape()) //
                     || (sig.getRelation(head, stem, HeadStemRelation.class) != null) //
                     || !VectorChecker.isDrawn(head)) {
                 continue;
