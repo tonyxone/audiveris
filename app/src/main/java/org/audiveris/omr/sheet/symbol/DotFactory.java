@@ -61,6 +61,7 @@ import org.audiveris.omrdataset.api.OmrShape;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
+import java.awt.Point;
 import java.awt.Rectangle;
 import java.awt.geom.Point2D;
 import java.util.ArrayList;
@@ -687,10 +688,20 @@ public class DotFactory
         final int profile = system.getProfile();
         List<Link> links = lookupNoteLinks(aug, profile);
 
-        if (links.isEmpty() && VectorChecker.isDrawn(system.getSheet(), aug)) {
-            // The PDF draws an augmentation dot there, set further off its note than usual:
-            // a full space above a head in the next space, or after a displaced head
-            links = lookupNoteLinks(aug, profile + 1);
+        if (VectorChecker.isDrawn(system.getSheet(), aug)) {
+            if (links.isEmpty()) {
+                // The PDF draws an augmentation dot there, set further off its note than usual:
+                // a full space above a head in the next space, or after a displaced head
+                links = lookupNoteLinks(aug, profile + 1);
+            }
+
+            // Or set in one column with the dots of other voices, past their heads
+            final Link link = aug.lookupColumnHeadLink(interFactory.getSystemHeadChords(), system);
+
+            if ((link != null) && (links.isEmpty() || (isLevelOnly(link, links.get(0))
+                    && hasOtherDot(links.get(0).partner, aug)))) {
+                links = new ArrayList<>(aug.sharedHeadLinks(link, system));
+            }
         }
 
         if (!links.isEmpty()) {
@@ -701,6 +712,63 @@ public class DotFactory
                 link.applyTo(aug);
             }
         }
+    }
+
+    //-------------//
+    // hasOtherDot //
+    //-------------//
+    /**
+     * Tell whether another dot, not yet linked, stands in the column of a dot and within reach
+     * of a head.
+     * <p>
+     * A single dot goes to the closest head, even if it is level with the head of another voice.
+     *
+     * @param head the head to check
+     * @param aug  the dot which could augment the head
+     * @return true if so
+     */
+    private boolean hasOtherDot (Inter head,
+                                 AugmentationDotInter aug)
+    {
+        final Scale scale = system.getSheet().getScale();
+        final Point center = aug.getCenter();
+        final int maxDx = scale.toPixels(constants.maxLevelDy);
+        final int maxDy = scale.toPixels(
+                AugmentationRelation.getYGapMaximum(system.getProfile()));
+        final List<Inter> linked = sig.inters(Shape.AUGMENTATION_DOT);
+
+        for (Dot dot : dots) {
+            final Rectangle box = dot.getBounds();
+            final Point dotCenter = GeoUtil.center(box);
+
+            if ((Math.abs(dotCenter.x - center.x) <= maxDx) //
+                    && (Math.abs(dotCenter.y - head.getCenter().y) <= maxDy)
+                    && !box.intersects(aug.getBounds())
+                    && linked.stream().noneMatch(other -> other.getBounds().intersects(box))) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    //-------------//
+    // isLevelOnly //
+    //-------------//
+    /**
+     * Tell whether a dot is level with the head of a link, and not with the one of another link.
+     *
+     * @param link  the link to check
+     * @param other the other link
+     * @return true if so
+     */
+    private static boolean isLevelOnly (Link link,
+                                        Link other)
+    {
+        final double maxDy = constants.maxLevelDy.getValue();
+
+        return (((AugmentationRelation) link.relation).getDy() <= maxDy)
+                && (((AugmentationRelation) other.relation).getDy() > maxDy);
     }
 
     //-----------------//
@@ -825,6 +893,10 @@ public class DotFactory
     private static class Constants
             extends ConstantSet
     {
+        private final Scale.Fraction maxLevelDy = new Scale.Fraction(
+                0.25,
+                "Maximum vertical gap for a dot level with a head");
+
         private final Scale.Fraction minDyFromLine = new Scale.Fraction(
                 0.3,
                 "Minimum vertical distance between dot center and staff line/ledger");
