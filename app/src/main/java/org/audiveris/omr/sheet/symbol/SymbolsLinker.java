@@ -562,10 +562,15 @@ public class SymbolsLinker
         // Linked to a head of another pitch only, as the flat of the A flat in a chord of bar 91
         // of Beethoven's last sonata, taken by the B displaced left of the chord, an accidental
         // gets the head of its pitch past its column, if any.
+        //
+        // On a scan, this holds for the accidentals that are well recognized.
         final List<Inter> alters = sig.inters(AlterInter.class);
+        final boolean scanned = VectorSymbols.of(system.getSheet()).isEmpty();
+        final double minScannedGrade = constants.minScannedAlterGrade.getValue();
 
         for (Inter inter : alters) {
-            if ((inter instanceof KeyAlterInter) || !VectorChecker.isDrawn(inter)) {
+            if ((inter instanceof KeyAlterInter) || !(VectorChecker.isDrawn(inter)
+                    || (scanned && (inter.getGrade() >= minScannedGrade)))) {
                 continue;
             }
 
@@ -605,6 +610,10 @@ public class SymbolsLinker
         private final Constant.Ratio drawnOrnamentGrade = new Constant.Ratio(
                 0.8,
                 "Grade given to an ornament that the PDF draws");
+
+        private final Constant.Ratio minScannedAlterGrade = new Constant.Ratio(
+                0.7,
+                "Minimum grade for an accidental of a scan, to be linked past other accidentals");
 
         private final Constant.Ratio drawnAlterGrade = new Constant.Ratio(
                 0.8,
