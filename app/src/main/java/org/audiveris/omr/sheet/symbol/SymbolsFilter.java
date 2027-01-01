@@ -36,6 +36,7 @@ import org.audiveris.omr.image.ImageUtil;
 import static org.audiveris.omr.image.PixelSource.BACKGROUND;
 import static org.audiveris.omr.image.PixelSource.FOREGROUND;
 import org.audiveris.omr.image.Template;
+import org.audiveris.omr.math.LineUtil;
 import org.audiveris.omr.run.Orientation;
 import org.audiveris.omr.run.RunTable;
 import org.audiveris.omr.run.RunTableFactory;
@@ -52,6 +53,7 @@ import org.audiveris.omr.sheet.ui.PixelBoard;
 import org.audiveris.omr.sheet.ui.ScrollImageView;
 import org.audiveris.omr.sig.SIGraph;
 import org.audiveris.omr.sig.inter.AbstractBeamInter;
+import org.audiveris.omr.sig.inter.BarConnectorInter;
 import org.audiveris.omr.sig.inter.BeamGroupInter;
 import org.audiveris.omr.sig.inter.HeadChordInter;
 import org.audiveris.omr.sig.inter.HeadInter;
@@ -79,8 +81,10 @@ import java.awt.Graphics2D;
 import java.awt.Point;
 import java.awt.Rectangle;
 import java.awt.geom.Area;
+import java.awt.geom.Line2D;
 import java.awt.image.BufferedImage;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
@@ -239,6 +243,14 @@ public class SymbolsFilter
         private final Scale.Fraction staffVerticalMargin = new Scale.Fraction(
                 0.5,
                 "Margin erased above & below staff header area");
+
+        private final Scale.Fraction crossedBarMargin = new Scale.Fraction(
+                0.05,
+                "Distance from a barline to look for the ink of a sign that crosses it");
+
+        private final Scale.Fraction crossedBarReach = new Scale.Fraction(
+                0.6,
+                "Distance along a barline around the rows crossed by a sign");
 
         private final Constant.Integer maxSymbolLength = new Constant.Integer(
                 "letter count",
@@ -812,6 +824,85 @@ public class SymbolsFilter
 
             // Erase the area
             super.processArea(area);
+        }
+
+        //-------//
+        // visit //
+        //-------//
+        /**
+         * Erase a barline between two staves, except where a sign crosses it.
+         * <p>
+         * A dynamics mark is often printed over such a barline. Erasing the whole barline cuts a
+         * stripe out of the letters, which then match no shape (the "pp" of Tchaikovsky's January
+         * on a scan, page 3). So the rows with ink on both sides of the barline are left.
+         * Near them, a row with ink on one side only may be the edge of a letter: the half of the
+         * barline on that side is left.
+         *
+         * @param connector the barline to erase
+         */
+        @Override
+        public void visit (BarConnectorInter connector)
+        {
+            final Line2D median = connector.getMedian();
+            final double half = (connector.getWidth() / 2)
+                    + sheet.getScale().toPixelsDouble(constants.crossedBarMargin);
+            final Rectangle box = connector.getBounds().intersection(
+                    new Rectangle(0, 0, buffer.getWidth(), buffer.getHeight()));
+            final List<Point> crossings = new ArrayList<>();
+            final int reach = sheet.getScale().toPixels(constants.crossedBarReach);
+            final boolean[] near = new boolean[box.height]; // Rows near a crossed one
+
+            for (int i = 0; i < box.height; i++) {
+                if (isCrossed(median, half, box.y + i)) {
+                    Arrays.fill(
+                            near,
+                            Math.max(0, i - reach),
+                            Math.min(box.height, i + reach + 1),
+                            true);
+                }
+            }
+
+            for (int i = 0; i < box.height; i++) {
+                final int y = box.y + i;
+                final double x = LineUtil.xAtY(median, y);
+                final int left = (int) Math.floor(x - half);
+                final int right = (int) Math.ceil(x + half);
+                final boolean onLeft = isBlack(left, y);
+                final boolean onRight = isBlack(right, y);
+
+                if (!near[i] || (!onLeft && !onRight)) {
+                    continue;
+                }
+
+                final int from = onLeft ? left : (int) Math.ceil(x);
+                final int to = onRight ? right : (int) Math.floor(x);
+
+                for (int k = from; k <= to; k++) {
+                    if (isBlack(k, y)) {
+                        crossings.add(new Point(k, y));
+                    }
+                }
+            }
+
+            super.visit(connector);
+
+            crossings.forEach(p -> buffer.set(p.x, p.y, FOREGROUND));
+        }
+
+        private boolean isCrossed (Line2D median,
+                                   double half,
+                                   int y)
+        {
+            final double x = LineUtil.xAtY(median, y);
+
+            return isBlack((int) Math.floor(x - half), y) && isBlack((int) Math.ceil(x + half), y);
+        }
+
+        private boolean isBlack (int x,
+                                 int y)
+        {
+            return (x >= 0) && (y >= 0) && (x < buffer.getWidth()) && (y < buffer.getHeight())
+                    && (buffer.get(x, y) < 128);
         }
 
         //--------------//
