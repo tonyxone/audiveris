@@ -308,8 +308,20 @@ public class ArticulationInter
             logger.info("VIP ArticulationInter create {} as {}", glyph, shape);
         }
 
-        final ArticulationInter articulation = new ArticulationInter(glyph, shape, grade);
-        final Link link = articulation.lookupLink(systemHeadChords, system.getProfile());
+        ArticulationInter articulation = new ArticulationInter(glyph, shape, grade);
+        Link link = articulation.lookupLink(systemHeadChords, system.getProfile());
+
+        if ((link == null) && ((shape == Shape.STACCATISSIMO)
+                || (shape == Shape.STACCATISSIMO_BELOW))) {
+            // On a scan, the two small wedges are easily taken for one another: the side of the
+            // chord tells which one it is
+            articulation = new ArticulationInter(
+                    glyph,
+                    (shape == Shape.STACCATISSIMO) ? Shape.STACCATISSIMO_BELOW
+                            : Shape.STACCATISSIMO,
+                    grade);
+            link = articulation.lookupLink(systemHeadChords, system.getProfile());
+        }
 
         if (link != null) {
             system.getSig().addVertex(articulation);

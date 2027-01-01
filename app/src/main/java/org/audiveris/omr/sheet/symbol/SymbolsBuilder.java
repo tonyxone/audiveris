@@ -468,6 +468,16 @@ public class SymbolsBuilder
             }
         }
 
+        // A tenuto on a scan is taken for a bit of clutter, or graded too low
+        if (((evals.length == 0) || (evals[0].shape == Shape.CLUTTER)
+                || ((evals[0].shape == Shape.TENUTO)
+                        && (evals[0].grade < constants.scannedTenutoGrade.getValue())))
+                && isScannedTenuto(glyph, closestStaff)) {
+            evals = new Evaluation[]{new Evaluation(
+                    Shape.TENUTO,
+                    constants.scannedTenutoGrade.getValue())};
+        }
+
         final Shape clefChange = isTrebleClefChange(glyph, closestStaff) ? Shape.G_CLEF_SMALL
                 : isBassClefChange(glyph, closestStaff, evals) ? Shape.F_CLEF_SMALL
                 : drawnClefChange(glyph, closestStaff, evals);
@@ -1726,6 +1736,74 @@ public class SymbolsBuilder
         return kept.toArray(Evaluation[]::new);
     }
 
+    //-----------------//
+    // isScannedTenuto //
+    //-----------------//
+    /**
+     * Report whether, on a scan, the glyph is a dash as wide as a head, centered just above or
+     * just below a head, where no ledger and no piece of staff line can be.
+     *
+     * @param glyph the glyph to check
+     * @param staff the closest staff
+     * @return true if so
+     */
+    private boolean isScannedTenuto (Glyph glyph,
+                                     Staff staff)
+    {
+        if (!VectorSymbols.of(sheet).isEmpty() || staff.isTablature()) {
+            return false;
+        }
+
+        final Rectangle box = glyph.getBounds();
+        final double interline = staff.getSpecificInterline();
+        final double width = box.width / interline;
+        final double height = box.height / interline;
+
+        if ((width < constants.minTenutoWidth.getValue())
+                || (width > constants.maxTenutoWidth.getValue())
+                || (height < constants.minTenutoHeight.getValue())
+                || (height > constants.maxTenutoHeight.getValue())
+                || (glyph.getWeight() < (constants.minTenutoFill.getValue() * box.width
+                        * box.height))) {
+            return false;
+        }
+
+        // The closest head, above or below
+        final double centerX = box.x + (box.width / 2.0);
+        final double centerY = box.y + (box.height / 2.0);
+        double headDy = Double.MAX_VALUE;
+
+        for (Inter head : system.getSig().inters(HeadInter.class)) {
+            final Point2D headCenter = head.getCenter2D();
+
+            if (Math.abs(headCenter.getX() - centerX) <= (constants.maxTenutoDx.getValue()
+                    * interline)) {
+                final double dy = headCenter.getY() - centerY;
+
+                if (Math.abs(dy) < Math.abs(headDy)) {
+                    headDy = dy;
+                }
+            }
+        }
+
+        final double gap = Math.abs(headDy) / interline;
+
+        if ((gap < constants.minTenutoDy.getValue()) || (gap > constants.maxTenutoDy.getValue())) {
+            return false;
+        }
+
+        // Beyond a head off the staff, there is no ledger
+        final double pitch = staff.pitchPositionOf(new Point2D.Double(centerX, centerY));
+
+        if (Math.abs(pitch) > 5) {
+            return (pitch * headDy) < 0;
+        }
+
+        // Within the staff, this is not a piece of line
+        return Math.abs(pitch - (2 * Math.rint(pitch / 2))) >= constants.minTenutoLineGap
+                .getValue();
+    }
+
     //------------------//
     // scannedRestShape //
     //------------------//
@@ -2208,6 +2286,46 @@ public class SymbolsBuilder
                 "Glyphs",
                 7,
                 "Maximum number of parts considered for a symbol");
+
+        private final Constant.Ratio scannedTenutoGrade = new Constant.Ratio(
+                0.6,
+                "Grade given to a dash close to a head on a scan");
+
+        private final Constant.Ratio minTenutoWidth = new Constant.Ratio(
+                0.85,
+                "Minimum width of a scanned tenuto, in interlines");
+
+        private final Constant.Ratio maxTenutoWidth = new Constant.Ratio(
+                1.5,
+                "Maximum width of a scanned tenuto, in interlines");
+
+        private final Constant.Ratio minTenutoHeight = new Constant.Ratio(
+                0.12,
+                "Minimum height of a scanned tenuto, in interlines");
+
+        private final Constant.Ratio maxTenutoHeight = new Constant.Ratio(
+                0.35,
+                "Maximum height of a scanned tenuto, in interlines");
+
+        private final Constant.Ratio minTenutoFill = new Constant.Ratio(
+                0.6,
+                "Minimum ratio of ink in the box of a scanned tenuto");
+
+        private final Constant.Ratio maxTenutoDx = new Constant.Ratio(
+                0.3,
+                "Maximum shift of a scanned tenuto from the center of its head, in interlines");
+
+        private final Constant.Ratio minTenutoDy = new Constant.Ratio(
+                0.65,
+                "Minimum height between a scanned tenuto and the center of its head, in interlines");
+
+        private final Constant.Ratio maxTenutoDy = new Constant.Ratio(
+                1.8,
+                "Maximum height between a scanned tenuto and the center of its head, in interlines");
+
+        private final Constant.Ratio minTenutoLineGap = new Constant.Ratio(
+                0.5,
+                "Minimum gap between a scanned tenuto and a staff line, in pitch positions");
 
         private final Constant.Ratio scannedRestGrade = new Constant.Ratio(
                 0.7,
