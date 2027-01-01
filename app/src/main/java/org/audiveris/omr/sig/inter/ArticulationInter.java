@@ -178,6 +178,10 @@ public class ArticulationInter
                 this);
         final List<Staff> stavesAround = system.getStavesAround(pt);
 
+        if (stavesAround.isEmpty()) {
+            return null; // Left or right of all staves
+        }
+
         // Adjustment for MARCATO/STACCATISSIMO (above): look for chord only *below* the sign
         // Adjustment for MARCATO_BELOW/STACCATISSIMO_BELOW: look for chord only *above* the sign
         final int minY;
