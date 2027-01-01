@@ -32,6 +32,7 @@ import org.audiveris.omr.sheet.Staff;
 import org.audiveris.omr.sheet.SystemInfo;
 import org.audiveris.omr.sheet.rhythm.MeasureStack;
 import org.audiveris.omr.sheet.symbol.SymbolsBuilder;
+import org.audiveris.omr.sheet.vector.VectorChecker;
 import org.audiveris.omr.sig.relation.Containment;
 import org.audiveris.omr.sig.relation.FermataBarRelation;
 import org.audiveris.omr.sig.relation.FermataChordRelation;
@@ -307,8 +308,9 @@ public class FermataInter
 
         // Check vertical distance between fermata and chord
         final Scale scale = system.getSheet().getScale();
-        final int maxDy = scale
-                .toPixels((Scale.Fraction) constants.getConstant(constants.maxFermataDy, profile));
+        final int maxDy = scale.toPixels(
+                VectorChecker.isDrawn(this) ? constants.maxDrawnFermataDy
+                        : (Scale.Fraction) constants.getConstant(constants.maxFermataDy, profile));
 
         if (dyChord > maxDy) {
             // Check vertical distance between fermata and staff
@@ -399,5 +401,9 @@ public class FermataInter
         private final Scale.Fraction maxFermataDy = new Scale.Fraction(
                 2.5,
                 "Maximum vertical distance between fermata center and related chord/staff/barline");
+
+        private final Scale.Fraction maxDrawnFermataDy = new Scale.Fraction(
+                6.0,
+                "Maximum vertical distance between a fermata drawn by the PDF and its chord");
     }
 }
