@@ -1789,6 +1789,10 @@ public class StackRhythm
      * In a beam group of 6 whose other half is a triplet, the plain half could be one too: two
      * triplets of sixteenths beamed together, whose first "3" was not read, as in Zimmer's
      * Interstellar.
+     * <p>
+     * A longer beam group, perhaps with the one or two rests before it, could be a row of
+     * triplets: nine eighths, or two eighth rests and seven eighths, in Liszt's second Ballade,
+     * which prints the triplet signs in the first bar only.
      */
     private static List<List<AbstractChordInter>> plainGroups (Measure measure)
     {
@@ -1797,6 +1801,12 @@ public class StackRhythm
 
         for (BeamGroupInter bg : measure.getBeamGroups()) {
             List<AbstractChordInter> group = new ArrayList<>(bg.getChords());
+
+            if (group.size() > 6) {
+                groups.addAll(rowOfTriplets(group, chords));
+
+                continue;
+            }
 
             if (group.size() == 4) {
                 Collections.sort(group, Inters.byCenterAbscissa);
@@ -1854,6 +1864,48 @@ public class StackRhythm
         }
 
         return groups;
+    }
+
+    //---------------//
+    // rowOfTriplets //
+    //---------------//
+    /**
+     * Cut by three a long beam group of equal chords with no tuplet sign, completed by the one
+     * or two rests of the same duration right before it if needed.
+     *
+     * @param beamed the chords of a beam group
+     * @param chords the standard chords of the measure
+     * @return the groups of three chords, perhaps none
+     */
+    private static List<List<AbstractChordInter>> rowOfTriplets (List<AbstractChordInter> beamed,
+                                                                 Set<AbstractChordInter> chords)
+    {
+        List<AbstractChordInter> row = new ArrayList<>(beamed);
+
+        while ((row.size() % 3) != 0) {
+            row = withRestBefore(row, chords);
+
+            if (row == null) {
+                return Collections.emptyList();
+            }
+        }
+
+        Collections.sort(row, Inters.byCenterAbscissa);
+
+        final Rational d = row.get(0).getDurationSansTuplet();
+
+        if ((d == null) || !chords.containsAll(row) || !isPlain(row) || !row.stream().allMatch(
+                c -> d.equals(c.getDurationSansTuplet()))) {
+            return Collections.emptyList();
+        }
+
+        final List<List<AbstractChordInter>> triplets = new ArrayList<>();
+
+        for (int i = 0; i < row.size(); i += 3) {
+            triplets.add(new ArrayList<>(row.subList(i, i + 3)));
+        }
+
+        return triplets;
     }
 
     //----------------//
