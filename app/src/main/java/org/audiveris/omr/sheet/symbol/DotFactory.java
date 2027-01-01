@@ -61,6 +61,8 @@ import org.audiveris.omrdataset.api.OmrShape;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
+import ij.process.ByteProcessor;
+
 import java.awt.Rectangle;
 import java.awt.geom.Point2D;
 import java.util.ArrayList;
@@ -658,8 +660,110 @@ public class DotFactory
         Collections.sort(dots, Dot.byAbscissa);
 
         // Run all late checks
+        addDrawnArticulations();
         lateAugmentationChecks(); // Note-Dot and Note-Dot-Dot configurations
         lateRepeatChecks(); // Dot as part of stack repeat (to say the last word)
+    }
+
+    //-----------------------//
+    // addDrawnArticulations //
+    //-----------------------//
+    /**
+     * Add the articulation signs that a vector PDF draws and that were not recognized, since
+     * they touch a slur, a letter or a staff line, or since they stand beside a stem.
+     */
+    private void addDrawnArticulations ()
+    {
+        if (!system.getSheet().getStub().getProcessingSwitches().getValue(
+                ProcessingSwitch.articulations)) {
+            return;
+        }
+
+        // The shapes of each kind of sign, above and below a chord
+        final List<List<Shape>> kinds = List.of(
+                List.of(Shape.STACCATO),
+                List.of(Shape.ACCENT),
+                List.of(Shape.TENUTO),
+                List.of(Shape.STACCATISSIMO, Shape.STACCATISSIMO_BELOW),
+                List.of(Shape.MARCATO, Shape.MARCATO_BELOW));
+
+        for (List<Shape> shapes : kinds) {
+            final List<Rectangle> known = new ArrayList<>();
+
+            for (Shape shape : shapes) {
+                sig.inters(shape).forEach(inter -> known.add(inter.getBounds()));
+            }
+
+            for (Glyph glyph : VectorChecker.missedGlyphs(system, shapes.get(0), known)) {
+                ArticulationInter.createDrawn(
+                        glyph,
+                        (shapes.size() == 1) ? shapes.get(0) : orientedShape(glyph, shapes),
+                        Grades.intrinsicRatio,
+                        system,
+                        interFactory.getSystemHeadChords());
+            }
+        }
+    }
+
+    //---------------//
+    // orientedShape //
+    //---------------//
+    /**
+     * Report which one of two signs a glyph is, the one above or the one below a chord.
+     * <p>
+     * A wedge above a chord points down to it, a strong accent above a chord points up.
+     *
+     * @param glyph  the glyph of the sign
+     * @param shapes the shape above a chord, then the shape below
+     * @return the shape found
+     */
+    private static Shape orientedShape (Glyph glyph,
+                                        List<Shape> shapes)
+    {
+        final ByteProcessor buffer = glyph.getRunTable().getBuffer();
+        final int third = Math.max(1, buffer.getHeight() / 3);
+        final int top = maxWidth(buffer, 0, third);
+        final int bottom = maxWidth(buffer, buffer.getHeight() - third, buffer.getHeight());
+        final boolean pointsDown = top > bottom;
+        final boolean isWedge = shapes.get(0) == Shape.STACCATISSIMO;
+
+        return shapes.get((pointsDown == isWedge) ? 0 : 1);
+    }
+
+    //----------//
+    // maxWidth //
+    //----------//
+    /**
+     * Report the maximum extent of black pixels in a range of rows.
+     *
+     * @param buffer the pixels
+     * @param y1     the first row
+     * @param y2     the row after the last one
+     * @return the maximum width
+     */
+    private static int maxWidth (ByteProcessor buffer,
+                                 int y1,
+                                 int y2)
+    {
+        int max = 0;
+
+        for (int y = y1; y < y2; y++) {
+            int first = -1;
+            int last = -1;
+
+            for (int x = 0; x < buffer.getWidth(); x++) {
+                if (buffer.get(x, y) == 0) {
+                    first = (first == -1) ? x : first;
+                    last = x;
+                }
+            }
+
+            if (first != -1) {
+                max = Math.max(max, last - first + 1);
+            }
+        }
+
+        return max;
     }
 
     //---------------------------//
