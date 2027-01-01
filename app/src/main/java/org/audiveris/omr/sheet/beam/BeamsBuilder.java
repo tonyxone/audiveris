@@ -83,9 +83,13 @@ import java.awt.Rectangle;
 import java.awt.geom.Area;
 import java.awt.geom.Line2D;
 import java.awt.geom.Point2D;
+import java.util.ArrayDeque;
 import java.util.ArrayList;
+import java.util.Collection;
 import java.util.Collections;
+import java.util.Deque;
 import java.util.Iterator;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Set;
 
@@ -293,7 +297,8 @@ public class BeamsBuilder
 
         // Select parameters for cue items. Grace notes may be printed larger than cues, their
         // beams almost as thick as standard ones (Mozart's Alla Turca on a scan: 9.3 to 10.1
-        // pixels for standard beams of 11), and they would all be rejected.
+        // pixels for standard beams of 11), or just as thick (LilyPond, as in Mozart's sonata
+        // KV309), and they would all be rejected.
         stdParams = new ItemParameters(
                 scale,
                 scale.getBeamThickness() * constants.cueBeamRatio.getValue(),
@@ -308,6 +313,8 @@ public class BeamsBuilder
         for (CueAggregate aggregate : aggregates) {
             aggregate.process(spots);
         }
+
+        chooseSmallOrStandardBeams();
     }
 
     //------------//
@@ -1484,6 +1491,143 @@ public class BeamsBuilder
         return false;
     }
 
+    //----------------------------//
+    // chooseSmallOrStandardBeams //
+    //----------------------------//
+    /**
+     * The beams of small notes may have been read as standard beams and as small beams as well.
+     * <p>
+     * A standard beam may go on beyond an aggregate of small notes, so the choice is made for all
+     * the beams that share stems: small beams replace the standard ones, unless they cover less.
+     */
+    private void chooseSmallOrStandardBeams ()
+    {
+        final Set<Inter> processed = new LinkedHashSet<>();
+
+        for (Inter inter : sig.inters(SmallBeamInter.class)) {
+            if (inter.isRemoved() || processed.contains(inter)) {
+                continue;
+            }
+
+            final Set<Inter> smalls = new LinkedHashSet<>();
+            final Set<Inter> standards = new LinkedHashSet<>();
+            final Deque<Inter> toVisit = new ArrayDeque<>();
+            toVisit.add(inter);
+
+            while (!toVisit.isEmpty()) {
+                final Inter beam = toVisit.remove();
+                final boolean isSmall = beam instanceof SmallBeamInter;
+
+                if (!(isSmall ? smalls : standards).add(beam)) {
+                    continue;
+                }
+
+                if (isSmall) {
+                    toVisit.addAll(standardBeamsAt(beam));
+                }
+
+                for (Relation rel : sig.getRelations(beam, BeamStemRelation.class)) {
+                    final Inter stem = sig.getOppositeInter(beam, rel);
+
+                    for (Relation r : sig.getRelations(stem, BeamStemRelation.class)) {
+                        final Inter other = sig.getOppositeInter(stem, r);
+
+                        if ((other instanceof SmallBeamInter) || !hasStandardNotes(other)) {
+                            toVisit.add(other);
+                        }
+                    }
+                }
+            }
+
+            processed.addAll(smalls);
+
+            if (totalWidth(smalls) >= (totalWidth(standards) * constants.minSmallBeamsRatio
+                    .getValue())) {
+                standards.forEach(Inter::remove);
+
+                // To be erased before texts are read, a beam needs its final grade
+                smalls.forEach(b -> sig.computeContextualGrade(b));
+            } else {
+                smalls.forEach(Inter::remove);
+            }
+        }
+    }
+
+    //-------------//
+    // directionOf //
+    //-------------//
+    /**
+     * Report the direction of a stem, as seen from its head.
+     * <p>
+     * It is reliable only if the head center is found in upper quarter or lower quarter of stem
+     * height.
+     *
+     * @param head the head
+     * @param stem the stem of the head
+     * @return -1 for up, +1 for down, 0 for unknown
+     */
+    private static int directionOf (Inter head,
+                                    Inter stem)
+    {
+        final double headY = GeoUtil.center2D(head.getBounds()).getY();
+        final Rectangle stemBox = stem.getBounds();
+        final double quarter = stemBox.height / 4.0;
+
+        if (headY >= ((stemBox.y + stemBox.height) - quarter)) {
+            return -1;
+        }
+
+        return (headY <= (stemBox.y + quarter)) ? 1 : 0;
+    }
+
+    //------------------//
+    // hasStandardNotes //
+    //------------------//
+    /**
+     * Tell whether a standard beam bears standard notes.
+     *
+     * @param beam the standard beam
+     * @return true if one of its stems has a standard head
+     */
+    private boolean hasStandardNotes (Inter beam)
+    {
+        for (Relation rel : sig.getRelations(beam, BeamStemRelation.class)) {
+            final StemInter stem = (StemInter) sig.getOppositeInter(beam, rel);
+
+            if (stem.getHeads().stream().anyMatch(h -> !h.getShape().isSmallHead())) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    //-----------------//
+    // standardBeamsAt //
+    //-----------------//
+    /**
+     * Report the standard beams of small notes, read at the same place as the provided small beam.
+     *
+     * @param small the small beam
+     * @return the standard beams, perhaps none
+     */
+    private List<Inter> standardBeamsAt (Inter small)
+    {
+        final Point center = GeoUtil.center(small.getBounds());
+        final List<Inter> standards = sig.inters(BeamInter.class);
+        standards.removeIf(b -> b.isRemoved() || !b.contains(center) || hasStandardNotes(b));
+
+        return standards;
+    }
+
+    //------------//
+    // totalWidth //
+    //------------//
+    private static double totalWidth (Collection<Inter> beams)
+    {
+        return beams.stream().mapToDouble(b -> b.getBounds().width).sum();
+    }
+
     //------------------//
     // getCueAggregates //
     //------------------//
@@ -1524,11 +1668,13 @@ public class BeamsBuilder
             Rectangle headBox = head.getBounds();
             headBox.grow(params.cueXMargin, params.cueYMargin);
 
-            // Check among existing aggregates
+            // Check among existing aggregates. Stems up and stems down belong to different beams
+            // (Liebestraum, page 2: a run goes on with its stems up).
+            final int dir = directionOf(head, stem);
             CueAggregate aggregate = null;
 
             for (CueAggregate ag : aggregates) {
-                if (ag.bounds.intersects(headBox)) {
+                if (ag.bounds.intersects(headBox) && !ag.isOpposite(dir)) {
                     aggregate = ag;
 
                     break;
@@ -2161,8 +2307,12 @@ public class BeamsBuilder
                 0.6,
                 "Ratio applied for cue beams height");
 
+        private final Constant.Ratio minSmallBeamsRatio = new Constant.Ratio(
+                0.97,
+                "Minimum total width of small beams, as ratio of the standard beams they replace");
+
         private final Constant.Ratio maxCueBeamRatio = new Constant.Ratio(
-                0.95,
+                1.2,
                 "Maximum cue beam height, specified as ratio of standard beam height");
     }
 
@@ -2336,31 +2486,35 @@ public class BeamsBuilder
             Integer dir = null;
 
             for (int i = 0; i < heads.size(); i++) {
-                final Inter head = heads.get(i);
-                final double headY = GeoUtil.center2D(head.getBounds()).getY();
-                final Inter stem = stems.get(i);
-                final Rectangle stemBox = stem.getBounds();
+                final int headDir = directionOf(heads.get(i), stems.get(i));
 
-                // Consider relative position is reliable only if head center
-                // is found in upper quarter or lower quarter of stem height
-                final double quarter = stemBox.height / 4.0;
-
-                if (headY >= ((stemBox.y + stemBox.height) - quarter)) {
+                if (headDir != 0) {
                     if (dir == null) {
-                        dir = -1;
-                    } else if (dir > 0) {
-                        return 0;
-                    }
-                } else if (headY <= (stemBox.y + quarter)) {
-                    if (dir == null) {
-                        dir = 1;
-                    } else if (dir < 0) {
+                        dir = headDir;
+                    } else if (dir != headDir) {
                         return 0;
                     }
                 }
             }
 
             return (dir != null) ? dir : 0;
+        }
+
+        /**
+         * Tell whether the stems of this aggregate go the other way.
+         *
+         * @param dir direction of a stem, 0 if unknown
+         * @return true if both directions are known and differ
+         */
+        private boolean isOpposite (int dir)
+        {
+            for (int i = 0; i < heads.size(); i++) {
+                if ((dir * directionOf(heads.get(i), stems.get(i))) < 0) {
+                    return true;
+                }
+            }
+
+            return false;
         }
 
         private void identify (int index)
@@ -2385,10 +2539,22 @@ public class BeamsBuilder
             final VerticalSide vSide = VerticalSide.of(yDir);
 
             for (BeamGroupInter group : beamGroups) {
-                final List<Inter> groupBeams = group.getMembers();
+                // A group may have several beams side by side below its common one: only those
+                // which reach this stem matter (La Campanella, page 5)
+                final double stemX = GeoUtil.center2D(stem.getBounds()).getX();
+                final List<Inter> groupBeams = new ArrayList<>();
+
+                for (Inter beam : group.getMembers()) {
+                    final Line2D median = ((AbstractBeamInter) beam).getMedian();
+
+                    if ((stemX >= (median.getX1() - params.cueBoxDx)) && (stemX <= (median.getX2()
+                            + params.cueBoxDx))) {
+                        groupBeams.add(beam);
+                    }
+                }
 
                 if (groupBeams.isEmpty()) {
-                    continue; // group is empty (and has been removed from sig)
+                    continue; // group is empty (and has been removed from sig), or elsewhere
                 }
 
                 StemsRetriever.sortBeamsFromRef(refPt, yDir, groupBeams);
@@ -2471,6 +2637,20 @@ public class BeamsBuilder
                 }
             }
 
+            // Leave alone the beams of standard notes
+            for (Inter standard : sig.inters(BeamInter.class)) {
+                if (!standard.isRemoved() && hasStandardNotes(standard)) {
+                    for (Iterator<Inter> it = beams.iterator(); it.hasNext();) {
+                        final Inter beam = it.next();
+
+                        if (standard.contains(GeoUtil.center(beam.getBounds()))) {
+                            beam.remove();
+                            it.remove();
+                        }
+                    }
+                }
+            }
+
             // Group beams
             BeamGroupInter.populateCueAggregate(beams);
 
@@ -2480,6 +2660,14 @@ public class BeamsBuilder
                     final Inter head = heads.get(i);
                     final Inter stem = stems.get(i);
                     connectStemToBeams(stem, beams, head);
+                }
+
+                // A beam with no stem is a bit of another sign, such as a bar of a sharp, which
+                // could not be read if this beam stayed
+                for (Inter beam : beams) {
+                    if (!beam.isRemoved() && !sig.hasRelation(beam, BeamStemRelation.class)) {
+                        beam.remove();
+                    }
                 }
             }
         }

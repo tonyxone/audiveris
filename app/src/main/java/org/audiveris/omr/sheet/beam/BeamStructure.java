@@ -914,6 +914,11 @@ public class BeamStructure
             return;
         }
 
+        // A small beam may be as thick as a standard one, that is nearly twice the typical height
+        if (params.isSmall && (line.height <= params.maxHeightHigh)) {
+            return;
+        }
+
         double gutter = line.height - (2 * params.typicalHeight);
 
         if (gutter < 0) {
