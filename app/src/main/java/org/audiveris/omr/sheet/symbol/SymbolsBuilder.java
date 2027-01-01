@@ -49,6 +49,7 @@ import org.audiveris.omr.sheet.grid.LineInfo;
 import org.audiveris.omr.sheet.vector.VectorChecker;
 import org.audiveris.omr.sheet.vector.VectorSymbols;
 import org.audiveris.omr.sig.SIGraph;
+import org.audiveris.omr.sig.inter.ArticulationInter;
 import org.audiveris.omr.sig.inter.ClefInter;
 import org.audiveris.omr.sig.inter.DynamicsInter;
 import org.audiveris.omr.sig.inter.FermataInter;
@@ -611,7 +612,8 @@ public class SymbolsBuilder
         }
 
         for (Inter inter : system.getSig().inters(
-                new Class<?>[]{DynamicsInter.class, SlurInter.class, WordInter.class})) {
+                new Class<?>[]{ArticulationInter.class, DynamicsInter.class, SlurInter.class,
+                        TupletInter.class, WordInter.class})) {
             final Rectangle box = inter.getBounds();
 
             if ((box == null) || box.isEmpty()) {

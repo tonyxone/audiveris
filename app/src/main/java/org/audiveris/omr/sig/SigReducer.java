@@ -3048,6 +3048,13 @@ public class SigReducer
     {
         final Class<?> oneClass = left.getClass();
 
+        // A "Ped." drawn against a low note
+        if ((left instanceof PedalInter) && ((right instanceof HeadInter)
+                || (right instanceof StemInter) || (right instanceof HeadChordInter))
+                && VectorChecker.isDrawn(left)) {
+            return true;
+        }
+
         if ((left instanceof PedalInter) && (right instanceof PedalInter)) {
             // A release sign may be printed over the start of the next pedal sign
             final Rectangle one = left.getBounds();
