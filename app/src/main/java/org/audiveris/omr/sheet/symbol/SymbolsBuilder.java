@@ -219,6 +219,9 @@ public class SymbolsBuilder
         watch.start("addDrawnOrnaments");
         addDrawnOrnaments();
 
+        watch.start("dropLettersReadAsDynamics");
+        dropLettersReadAsDynamics();
+
         watch.start("checkDrawnDynamics");
         checkDrawnDynamics();
 
@@ -240,6 +243,152 @@ public class SymbolsBuilder
         if (constants.printWatch.isSet()) {
             watch.print();
         }
+    }
+
+    //---------------------------//
+    // dropLettersReadAsDynamics //
+    //---------------------------//
+    /**
+     * Drop the dynamics marks that are in fact letters of a word the OCR did not read, as the first
+     * one of "dim." or "poco", or two in the middle of "sempre".
+     * <p>
+     * Letters are narrower than a mark and have another letter beside them. Two letters read as a
+     * single one, as the "re" of "cresc.", are flatter than a mark.
+     * <p>
+     * A whole or half rest read on the same letters, perhaps with the next one, is dropped as well,
+     * unless it is a solid block: a true half rest and its dot may be read as a flat letter
+     * (Liszt's second Ballade, pages 2 and 5).
+     */
+    private void dropLettersReadAsDynamics ()
+    {
+        final Scale scale = sheet.getScale();
+        final List<Inter> rests = system.getSig().inters(
+                inter -> (inter.getShape() == Shape.WHOLE_REST)
+                        || (inter.getShape() == Shape.HALF_REST));
+
+        for (Inter inter : system.getSig().inters(DynamicsInter.class)) {
+            if (inter.getGlyph() == null) {
+                continue;
+            }
+
+            final Rectangle box = inter.getBounds();
+            final boolean flat = box.height < (constants.minSingleMarkRatio.getValue() * box.width);
+            final boolean isLetter = switch (inter.getShape()) {
+            case DYNAMICS_P -> flat //
+                    || ((box.width < scale.toPixels(constants.maxLetterAsP)) //
+                            && hasLetterBeside(box));
+            case DYNAMICS_F -> flat;
+            case DYNAMICS_PP -> (box.width < scale.toPixels(constants.maxLettersAsPP)) //
+                    && hasLetterBeside(box);
+            case DYNAMICS_MP -> (box.width < scale.toPixels(constants.maxLettersAsMP)) //
+                    && hasLetterBeside(box);
+            default -> false;
+            };
+
+            if (isLetter) {
+                logger.debug("Letter read as {}", inter);
+                inter.remove();
+
+                for (Inter rest : rests) {
+                    final Rectangle common = rest.getBounds().intersection(box);
+
+                    if (!rest.isRemoved() && !isSolid(rest) && !common.isEmpty() && ((2
+                            * common.width
+                            * common.height) > (box.width * box.height))) {
+                        rest.remove();
+                    }
+                }
+            }
+        }
+    }
+
+    //---------//
+    // isSolid //
+    //---------//
+    /**
+     * Report whether a whole or half rest is filled with ink, as no letter is.
+     *
+     * @param rest the rest to check
+     * @return true if so
+     */
+    private boolean isSolid (Inter rest)
+    {
+        final Glyph glyph = rest.getGlyph();
+
+        if (glyph == null) {
+            return false;
+        }
+
+        return glyph.getWeight() >= (constants.minRestFilling.getValue() * glyph.getWidth()
+                * glyph.getHeight());
+    }
+
+    //-----------------//
+    // hasLetterBeside //
+    //-----------------//
+    /**
+     * Report whether there is ink of the size of a letter just beside the provided box.
+     *
+     * @param box the box to look around
+     * @return true if so
+     */
+    private boolean hasLetterBeside (Rectangle box)
+    {
+        final ByteProcessor source = sheet.getPicture().getSource(Picture.SourceKey.BINARY);
+
+        if (source == null) {
+            return false;
+        }
+
+        final Scale scale = sheet.getScale();
+        final int dx = scale.toPixels(constants.letterMarginX);
+        final int dy = scale.toPixels(constants.letterMarginY);
+        final Rectangle roi = new Rectangle(
+                box.x - dx,
+                box.y - dy,
+                box.width + (2 * dx),
+                box.height + (2 * dy)).intersection(
+                        new Rectangle(0, 0, source.getWidth(), source.getHeight()));
+        final ByteProcessor buf = new ByteProcessor(roi.width, roi.height);
+
+        for (int y = 0; y < roi.height; y++) {
+            for (int x = 0; x < roi.width; x++) {
+                buf.set(x, y, source.get(roi.x + x, roi.y + y));
+            }
+        }
+
+        final RunTable table = new RunTableFactory(Orientation.VERTICAL).createTable(buf);
+        final int minHeight = scale.toPixels(constants.minLetterHeight);
+        final int maxHeight = scale.toPixels(constants.maxLetterHeight);
+        final int maxWidth = scale.toPixels(constants.maxNextLetterWidth);
+        final int maxGap = scale.toPixels(constants.maxLetterGap);
+        final double center = box.getCenterX();
+        final int wide = scale.toPixels(constants.maxLetterAsP);
+
+        for (Glyph glyph : GlyphFactory.buildGlyphs(table, roi.getLocation())) {
+            final Rectangle b = glyph.getBounds();
+
+            if ((b.height < minHeight) || (b.height > maxHeight) || (b.width > maxWidth)
+                    || ((2 * (Math.min(b.y + b.height, box.y + box.height) //
+                            - Math.max(b.y, box.y))) < b.height)) {
+                continue; // Not of the size of a letter, or not on the same line
+            }
+
+            if (((b.x < center) && ((b.x + b.width) > center)) //
+                    || ((box.width > wide) && (b.getCenterX() > box.x) //
+                            && (b.getCenterX() < (box.x + box.width)))) {
+                continue; // The sign itself, or one of its two letters
+            }
+
+            final int gap = (b.getCenterX() > center) ? (b.x - (box.x + box.width))
+                    : (box.x - (b.x + b.width));
+
+            if (gap <= maxGap) {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     //---------------//
@@ -2494,6 +2643,50 @@ public class SymbolsBuilder
         private final Scale.Fraction smallChordMargin = new Scale.Fraction(
                 1,
                 "Margin on right side of small chords to extend fine boxes");
+
+        private final Constant.Ratio minSingleMarkRatio = new Constant.Ratio(
+                0.75,
+                "Minimum ratio of height to width for a P or F mark");
+
+        private final Constant.Ratio minRestFilling = new Constant.Ratio(
+                0.9,
+                "Minimum ratio of ink in the box of a true whole or half rest");
+
+        private final Scale.Fraction maxLetterAsP = new Scale.Fraction(
+                1.75,
+                "Maximum width for a P mark to be perhaps a letter");
+
+        private final Scale.Fraction maxLettersAsPP = new Scale.Fraction(
+                3.15,
+                "Maximum width for a PP mark to be perhaps two letters");
+
+        private final Scale.Fraction maxLettersAsMP = new Scale.Fraction(
+                3.25,
+                "Maximum width for a MP mark to be perhaps two letters");
+
+        private final Scale.Fraction maxLetterGap = new Scale.Fraction(
+                0.25,
+                "Maximum abscissa gap between two letters of a word");
+
+        private final Scale.Fraction minLetterHeight = new Scale.Fraction(
+                0.45,
+                "Minimum height of the next letter");
+
+        private final Scale.Fraction maxLetterHeight = new Scale.Fraction(
+                2.1,
+                "Maximum height of the next letter");
+
+        private final Scale.Fraction maxNextLetterWidth = new Scale.Fraction(
+                2.2,
+                "Maximum width of the next letter");
+
+        private final Scale.Fraction letterMarginX = new Scale.Fraction(
+                3.0,
+                "Margin on left and right when looking for a letter");
+
+        private final Scale.Fraction letterMarginY = new Scale.Fraction(
+                2.0,
+                "Margin above and below when looking for a letter");
 
         private final Scale.Fraction maxSymbolWidth = new Scale.Fraction(
                 4.0,
