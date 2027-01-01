@@ -441,6 +441,42 @@ public class HeadLinker
         }
     }
 
+    //-----------//
+    // linkDrawn //
+    //-----------//
+    /**
+     * Link a head that the PDF draws, but that got no stem, to a stem shorter than usual.
+     * <p>
+     * In a chord of two voices, or right over its beam, a stem may leave the head by hardly more
+     * than one interline (Brahms's intermezzo, page 1).
+     * <p>
+     * Only the usual corners are tried: stem up on the right, or stem down on the left.
+     *
+     * @param linkProfile global profile for links
+     * @param tailRatio   ratio applied on the minimum stem tail length
+     * @return true if linked
+     */
+    public boolean linkDrawn (int linkProfile,
+                              double tailRatio)
+    {
+        for (int profile = Profiles.STRICT; profile <= Profiles.RATHER_GOOD_HEAD; profile++) {
+            for (HorizontalSide hSide : HorizontalSide.values()) {
+                final CLinker cl = sLinkers.get(hSide).getCornerLinker(
+                        (hSide == HorizontalSide.LEFT) ? BOTTOM : TOP);
+
+                if (cl.canLink(profile, true) && cl.link(
+                        profile,
+                        linkProfile,
+                        true,
+                        tailRatio)) {
+                    return true;
+                }
+            }
+        }
+
+        return false;
+    }
+
     //----------//
     // toString //
     //----------//
@@ -1659,11 +1695,28 @@ public class HeadLinker
                                  int linkProfile,
                                  boolean append)
             {
+                return link(stemProfile, linkProfile, append, 1.0);
+            }
+
+            /**
+             * Try to link head to reachable heads and beams.
+             *
+             * @param stemProfile desired profile level for stem building
+             * @param linkProfile desired profile level for stem linking
+             * @param append      true to allow appending to already linked head
+             * @param tailRatio   ratio applied on the minimum stem tail length
+             * @return true if OK
+             */
+            private boolean link (int stemProfile,
+                                  int linkProfile,
+                                  boolean append,
+                                  double tailRatio)
+            {
                 if (head.isVip()) {
                     logger.info("VIP {} link", this);
                 }
 
-                final double yHard = refPt.getY() + yDir * params.minStemTailLg;
+                final double yHard = refPt.getY() + yDir * tailRatio * params.minStemTailLg;
                 final double ySoft = refPt.getY() + yDir * params.bestStemTailLg;
                 final Map<StemLinker, Relation> relations = new LinkedHashMap<>();
                 final Set<Glyph> glyphs = new LinkedHashSet<>();

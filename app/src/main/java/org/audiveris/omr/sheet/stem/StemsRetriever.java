@@ -40,6 +40,7 @@ import org.audiveris.omr.sheet.stem.BeamLinker.BLinker;
 import org.audiveris.omr.sheet.stem.BeamLinker.BLinker.VLinker;
 import org.audiveris.omr.sheet.stem.HeadLinker.SLinker;
 import org.audiveris.omr.sheet.stem.HeadLinker.SLinker.CLinker;
+import org.audiveris.omr.sheet.vector.VectorChecker;
 import org.audiveris.omr.sig.GradeUtil;
 import org.audiveris.omr.sig.SIGraph;
 import org.audiveris.omr.sig.inter.AbstractBeamInter;
@@ -688,6 +689,16 @@ public class StemsRetriever
         for (HeadInter head : unlinkedHeads) {
             head.getLinker().linkSides(Profiles.STRICT, system.getProfile(), undefs, true);
         }
+
+        watch.start("Heads linking phase 3");
+        for (HeadInter head : unlinkedHeads) {
+            if (!sig.hasRelation(head, HeadStemRelation.class) && VectorChecker.isDrawn(head)
+                    && head.getLinker().linkDrawn(
+                            system.getProfile(),
+                            constants.drawnStemTailRatio.getValue())) {
+                logger.debug("{} drawn by the PDF, linked to a short stem", head);
+            }
+        }
     }
 
     //---------//
@@ -890,6 +901,10 @@ public class StemsRetriever
     private static class Constants
             extends ConstantSet
     {
+        private final Constant.Ratio drawnStemTailRatio = new Constant.Ratio(
+                0.3,
+                "Ratio applied on the minimum stem tail length for a head drawn by the PDF");
+
         private final Constant.Boolean printWatch = new Constant.Boolean(
                 false,
                 "Should we print out the stop watch?");
