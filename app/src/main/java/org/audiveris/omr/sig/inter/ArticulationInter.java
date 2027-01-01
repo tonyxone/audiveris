@@ -21,6 +21,7 @@
 // </editor-fold>
 package org.audiveris.omr.sig.inter;
 
+import org.audiveris.omr.constant.ConstantSet;
 import org.audiveris.omr.glyph.Glyph;
 import org.audiveris.omr.glyph.Shape;
 import org.audiveris.omr.math.GeoOrder;
@@ -28,6 +29,7 @@ import org.audiveris.omr.sheet.Scale;
 import org.audiveris.omr.sheet.Staff;
 import org.audiveris.omr.sheet.SystemInfo;
 import org.audiveris.omr.sheet.rhythm.Voice;
+import org.audiveris.omr.sheet.vector.VectorChecker;
 import org.audiveris.omr.sig.relation.ChordArticulationRelation;
 import org.audiveris.omr.sig.relation.Link;
 import org.audiveris.omr.sig.relation.Relation;
@@ -58,6 +60,8 @@ public class ArticulationInter
         extends AbstractInter
 {
     //~ Static fields/initializers -----------------------------------------------------------------
+
+    private static final Constants constants = new Constants();
 
     private static final Logger logger = LoggerFactory.getLogger(ArticulationInter.class);
 
@@ -169,6 +173,9 @@ public class ArticulationInter
 
         final Rectangle articBox = getBounds();
         final Point pt = getCenter();
+        final boolean drawnDot = (shape == Shape.STACCATO) && VectorChecker.isDrawn(
+                system.getSheet(),
+                this);
         final List<Staff> stavesAround = system.getStavesAround(pt);
 
         // Adjustment for MARCATO/STACCATISSIMO (above): look for chord only *below* the sign
@@ -222,17 +229,24 @@ public class ArticulationInter
         for (Inter chord : chords) {
             Rectangle chordBox = chord.getBounds();
 
+            Point center = chord.getCenter();
+            final boolean besideStem = drawnDot && isBesideStemEnd(
+                    articBox,
+                    (HeadChordInter) chord);
+
             // The articulation cannot intersect the chord
-            if (chordBox.intersects(articBox)) {
+            if (!besideStem && chordBox.intersects(articBox)) {
                 continue;
             }
-
-            Point center = chord.getCenter();
 
             // Select proper chord reference point (top or bottom)
             int yRef = (pt.y > center.y) ? (chordBox.y + chordBox.height) : chordBox.y;
             double absXGap = Math.abs(center.x - pt.x);
             double yGap = (pt.y > center.y) ? (pt.y - yRef) : (yRef - pt.y);
+
+            if (besideStem) {
+                yGap = Math.max(minDy, Math.abs(yGap));
+            }
 
             if (yGap < minDy) {
                 continue;
@@ -256,6 +270,110 @@ public class ArticulationInter
         }
 
         return null;
+    }
+
+    //---------------//
+    // lookupFarLink //
+    //---------------//
+    /**
+     * Look for the closest chord right above or below a sign that the PDF draws, whatever the
+     * staff lines in between.
+     * <p>
+     * The sign of a chord on ledger lines may stand within the staff, and the sign of a chord
+     * under a slur or a beam, far off the chord (Liszt's Campanella, pages 2 and 6).
+     *
+     * @param systemHeadChords system head chords, sorted by abscissa
+     * @param system           the containing system
+     * @return the link found, or null
+     */
+    private Link lookupFarLink (List<Inter> systemHeadChords,
+                                SystemInfo system)
+    {
+        final Scale scale = system.getSheet().getScale();
+        final int profile = system.getProfile();
+        final int maxDx = scale.toPixels(constants.maxFarDx);
+        final int maxDy = scale.toPixels(constants.maxFarDy);
+        final Rectangle articBox = getBounds();
+        final Point pt = getCenter();
+
+        // Between two systems, both of them see the sign
+        final Staff closest = system.getSheet().getStaffManager().getClosestStaff(pt);
+
+        if ((closest == null) || (closest.getSystem() != system)) {
+            return null;
+        }
+
+        final boolean isAbove = (shape == Shape.STACCATISSIMO) || (shape == Shape.MARCATO);
+        final boolean isBelow = (shape == Shape.STACCATISSIMO_BELOW)
+                || (shape == Shape.MARCATO_BELOW);
+        Inter bestChord = null;
+        int bestGap = Integer.MAX_VALUE;
+
+        for (Inter chord : systemHeadChords) {
+            final Rectangle box = chord.getBounds();
+            final boolean below = chord.getCenter().y > pt.y; // Chord below sign
+            final int gap = below ? (box.y - pt.y) : (pt.y - (box.y + box.height));
+
+            if ((Math.abs(chord.getCenter().x - pt.x) > maxDx) //
+                    || (gap <= 0) || (gap > maxDy) || box.intersects(articBox) //
+                    || (isAbove && !below) || (isBelow && below)) {
+                continue;
+            }
+
+            final boolean taken = chord.getSig().getRelations(
+                    chord,
+                    ChordArticulationRelation.class).stream().anyMatch(
+                            rel -> chord.getSig().getOppositeInter(chord, rel)
+                                    .getShape() == shape);
+
+            if (!taken && (gap < bestGap)) {
+                bestChord = chord;
+                bestGap = gap;
+            }
+        }
+
+        if (bestChord == null) {
+            return null;
+        }
+
+        // The actual distance says nothing here, so let's use the one of a close sign
+        final ChordArticulationRelation rel = new ChordArticulationRelation();
+        rel.setOutGaps(0, ChordArticulationRelation.getYGapMinimum(profile).getValue(), profile);
+
+        return new Link(bestChord, rel, false);
+    }
+
+    //-----------------//
+    // isBesideStemEnd //
+    //-----------------//
+    /**
+     * Report whether the sign stands beside the stem of a chord, beyond all its heads.
+     * <p>
+     * A staccato dot on the stem side of a chord is centered on the heads rather than on the
+     * stem, and may stand a little before the end of the stem, within the chord bounds (Chopin's
+     * Ballade op. 23, the repeated chords of pages 4 and 8).
+     *
+     * @param articBox the bounds of the sign
+     * @param chord    the chord
+     * @return true if so
+     */
+    private static boolean isBesideStemEnd (Rectangle articBox,
+                                            HeadChordInter chord)
+    {
+        final StemInter stem = chord.getStem();
+        final Rectangle heads = chord.getHeadsBounds();
+
+        if ((stem == null) || (heads == null) || stem.getBounds().intersects(articBox)) {
+            return false;
+        }
+
+        if (!chord.getBounds().intersects(articBox)) {
+            return false; // Beyond the end of the stem
+        }
+
+        return (chord.getTailLocation().y > chord.getHeadLocation().y) //
+                ? (articBox.y >= (heads.y + heads.height))
+                : ((articBox.y + articBox.height) <= heads.y);
     }
 
     //-------------//
@@ -284,6 +402,43 @@ public class ArticulationInter
     }
 
     //~ Static Methods -----------------------------------------------------------------------------
+
+    //-------------//
+    // createDrawn //
+    //-------------//
+    /**
+     * (Try to) create an ArticulationInter for a sign that the PDF draws, hence that belongs to
+     * some chord, be it further off than usual.
+     *
+     * @param glyph            underlying glyph
+     * @param shape            drawn shape
+     * @param grade            assigned grade
+     * @param system           containing system
+     * @param systemHeadChords system head chords, ordered by abscissa
+     * @return the created articulation or null
+     */
+    public static ArticulationInter createDrawn (Glyph glyph,
+                                                 Shape shape,
+                                                 Double grade,
+                                                 SystemInfo system,
+                                                 List<Inter> systemHeadChords)
+    {
+        final ArticulationInter articulation = new ArticulationInter(glyph, shape, grade);
+        Link link = articulation.lookupLink(systemHeadChords, system.getProfile());
+
+        if (link == null) {
+            link = articulation.lookupFarLink(systemHeadChords, system);
+        }
+
+        if (link == null) {
+            return null;
+        }
+
+        system.getSig().addVertex(articulation);
+        link.applyTo(articulation);
+
+        return articulation;
+    }
 
     //------------------//
     // createValidAdded //
@@ -319,5 +474,22 @@ public class ArticulationInter
         }
 
         return null;
+    }
+
+    //~ Inner Classes ------------------------------------------------------------------------------
+
+    //-----------//
+    // Constants //
+    //-----------//
+    private static class Constants
+            extends ConstantSet
+    {
+        private final Scale.Fraction maxFarDx = new Scale.Fraction(
+                1.5,
+                "Maximum horizontal gap between a sign drawn by the PDF and its chord");
+
+        private final Scale.Fraction maxFarDy = new Scale.Fraction(
+                8.0,
+                "Maximum vertical gap between a sign drawn by the PDF and its chord");
     }
 }
