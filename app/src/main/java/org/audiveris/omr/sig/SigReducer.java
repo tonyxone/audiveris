@@ -51,6 +51,7 @@ import org.audiveris.omr.sig.inter.BeamGroupInter;
 import org.audiveris.omr.sig.inter.BeamHookInter;
 import org.audiveris.omr.sig.inter.BeamInter;
 import org.audiveris.omr.sig.inter.ClefInter;
+import org.audiveris.omr.sig.inter.DynamicsInter;
 import org.audiveris.omr.sig.inter.EnsembleHelper;
 import org.audiveris.omr.sig.inter.FretInter;
 import org.audiveris.omr.sig.inter.HeadChordInter;
@@ -3054,6 +3055,13 @@ public class SigReducer
                 }
             }
         } else if (right instanceof SlurInter) {
+            // A slur often crosses a dynamics mark (Mozart's menuetto K. 331 on a scan, page 2).
+            // A poor mark is rather a piece of the slur itself.
+            if ((left instanceof DynamicsInter)
+                    && (left.getGrade() >= constants.minCrossedDynamicsGrade.getValue())) {
+                return true;
+            }
+
             for (Class<?> classe : slurCompClasses) {
                 if (classe.isAssignableFrom(oneClass)) {
                     return true;
@@ -3296,6 +3304,10 @@ public class SigReducer
         private final Constant.Ratio minClefPieceOverlap = new Constant.Ratio(
                 0.667,
                 "Minimum part of a clef piece lying within the clef");
+
+        private final Constant.Ratio minCrossedDynamicsGrade = new Constant.Ratio(
+                0.6,
+                "Minimum grade for a dynamics mark to accept a slur across it");
 
         private final Constant.Ratio minPoorHeadClefOverlap = new Constant.Ratio(
                 0.5,
