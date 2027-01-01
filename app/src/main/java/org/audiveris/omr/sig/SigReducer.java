@@ -85,6 +85,7 @@ import org.audiveris.omr.sig.relation.HeadHeadRelation;
 import org.audiveris.omr.sig.relation.HeadStemRelation;
 import org.audiveris.omr.sig.relation.MeasureRepeatCountRelation;
 import org.audiveris.omr.sig.relation.MultipleRestCountRelation;
+import org.audiveris.omr.sig.relation.NoExclusion;
 import org.audiveris.omr.sig.relation.Relation;
 import org.audiveris.omr.sig.relation.StemPortion;
 import static org.audiveris.omr.sig.relation.StemPortion.STEM_BOTTOM;
@@ -1371,6 +1372,209 @@ public class SigReducer
         }
 
         return deleted;
+    }
+
+    //-----------------------//
+    // splitStemsOfTwoVoices //
+    //-----------------------//
+    /**
+     * Split a stem read across the stems of two voices.
+     * <p>
+     * When two voices are a second apart or in unison, the stem of the higher note goes up on its right side and
+     * the stem of the lower note goes down on its left side. They are nearly aligned, and read as
+     * a single long stem, which cost the lower note its stem (Chopin's Ballade op. 23, page 1),
+     * even if that note had a stem of its own (page 8).
+     * <p>
+     * Such a stem has its heads in its middle, which no single stem has. Only the heads drawn by the
+     * PDF are trusted for this.
+     *
+     * @return the count of modifications done
+     */
+    private int splitStemsOfTwoVoices ()
+    {
+        final double minTail = scale.toPixelsDouble(constants.minVoiceTail);
+        int modifs = 0;
+
+        for (Inter inter : sig.inters(StemInter.class)) {
+            final StemInter stem = (StemInter) inter;
+            final Rectangle box = stem.getBounds();
+
+            if (inter.isRemoved() || (inter.getGlyph() == null) || (box.height < (2 * minTail))) {
+                continue;
+            }
+
+            final List<Inter> upHeads = new ArrayList<>(); // Heads with this stem on right
+            final List<Inter> downHeads = new ArrayList<>(); // Heads with this stem on left
+            int top = Integer.MAX_VALUE;
+            int bottom = Integer.MIN_VALUE;
+
+            for (Relation rel : sig.getRelations(inter, HeadStemRelation.class)) {
+                final Inter head = sig.getOppositeInter(inter, rel);
+
+                if (VectorChecker.isDrawn(head)) {
+                    (((HeadStemRelation) rel).getHeadSide() == RIGHT ? upHeads : downHeads).add(
+                            head);
+                    top = Math.min(top, head.getCenter().y);
+                    bottom = Math.max(bottom, head.getCenter().y);
+                }
+            }
+
+            if ((upHeads.isEmpty() && downHeads.isEmpty()) || ((top - box.y) < minTail) || (((box.y
+                    + box.height) - bottom) < minTail)) {
+                continue;
+            }
+
+            // The other voice may have its own stem, which covers the rest of this one
+            final boolean upOnly = downHeads.isEmpty();
+            final boolean downOnly = upHeads.isEmpty();
+
+            if (upOnly) {
+                downHeads.addAll(headsOfHalfStem(stem, bottom, 1));
+            } else if (downOnly) {
+                upHeads.addAll(headsOfHalfStem(stem, top, -1));
+            }
+
+            if (upHeads.isEmpty() || downHeads.isEmpty()) {
+                continue;
+            }
+
+            final int upEnd = upHeads.stream().mapToInt(h -> h.getCenter().y).max().getAsInt();
+            final int downEnd = downHeads.stream().mapToInt(h -> h.getCenter().y).min().getAsInt();
+
+            if (upEnd > (downEnd + (scale.getInterline() / 4))) {
+                continue; // The heads of the two voices are intermixed
+            }
+
+            if (!downOnly) {
+                extractHalfStem(stem, true, box.y, upEnd, upHeads, downHeads);
+            }
+
+            if (!upOnly) {
+                extractHalfStem(stem, false, downEnd, (box.y + box.height) - 1, downHeads, upHeads);
+            }
+
+            if (stem.isVip()) {
+                logger.info("VIP {} split between two voices", stem);
+            }
+
+            stem.remove();
+            modifs++;
+        }
+
+        return modifs;
+    }
+
+    //-----------------//
+    // headsOfHalfStem //
+    //-----------------//
+    /**
+     * Report the heads drawn by the PDF on another stem which covers what a long stem has beyond
+     * its own heads.
+     *
+     * @param stem the long stem
+     * @param y    ordinate of the last head of the long stem in the direction
+     * @param dir  the direction: -1 for up, 1 for down
+     * @return the heads found, perhaps none
+     */
+    private List<Inter> headsOfHalfStem (StemInter stem,
+                                         int y,
+                                         int dir)
+    {
+        final int margin = scale.getInterline() / 2;
+        final Rectangle box = stem.getBounds();
+        final int stemEnd = (dir > 0) ? (box.y + box.height) : box.y;
+        final List<Inter> heads = new ArrayList<>();
+
+        for (Inter other : sig.inters(StemInter.class)) {
+            final Rectangle half = other.getBounds();
+
+            if ((other == stem) || other.isRemoved() || !half.intersects(box)) {
+                continue;
+            }
+
+            final int start = (dir > 0) ? half.y : (half.y + half.height);
+            final int end = (dir > 0) ? (half.y + half.height) : half.y;
+
+            if (((dir * (y - start)) > margin) || (Math.abs(end - stemEnd) > margin)) {
+                continue;
+            }
+
+            for (Relation rel : sig.getRelations(other, HeadStemRelation.class)) {
+                final Inter head = sig.getOppositeInter(other, rel);
+
+                if ((((HeadStemRelation) rel).getHeadSide() == ((dir > 0) ? LEFT : RIGHT))
+                        && VectorChecker.isDrawn(head)) {
+                    heads.add(head);
+                }
+            }
+        }
+
+        return heads;
+    }
+
+    //-----------------//
+    // extractHalfStem //
+    //-----------------//
+    /**
+     * Give the heads of one voice their part of a stem read across two voices.
+     *
+     * @param stem   the long stem
+     * @param up     true for the voice with its stem up
+     * @param y1     top ordinate of the part
+     * @param y2     bottom ordinate of the part
+     * @param heads  the heads of this voice
+     * @param others the heads of the other voice
+     */
+    private void extractHalfStem (StemInter stem,
+                                  boolean up,
+                                  int y1,
+                                  int y2,
+                                  List<Inter> heads,
+                                  List<Inter> others)
+    {
+        final StemInter half = stem.extractSubStem(y1, y2);
+
+        for (Inter head : heads) {
+            final Relation rel = sig.getRelation(head, stem, HeadStemRelation.class);
+
+            // Any other stem of this head is another reading of the same one
+            for (Relation old : new ArrayList<>(sig.getRelations(head, HeadStemRelation.class))) {
+                if ((old != rel) && (((HeadStemRelation) old)
+                        .getHeadSide() == ((HeadStemRelation) rel).getHeadSide())) {
+                    final Inter oldStem = sig.getOppositeInter(head, old);
+
+                    if (oldStem.getBounds().intersects(half.getBounds())) {
+                        sig.insertExclusion(oldStem, half, OVERLAP);
+                    }
+                }
+            }
+
+            final HeadStemRelation halfRel = HeadStemRelation.checkRelation(
+                    (HeadInter) head,
+                    half.getMedian(),
+                    null,
+                    up ? VerticalSide.TOP : VerticalSide.BOTTOM,
+                    scale,
+                    system.getProfile());
+            sig.addEdge(head, half, (halfRel != null) ? halfRel : rel.duplicate());
+        }
+
+        for (Inter other : others) {
+            sig.addEdge(other, half, new NoExclusion());
+        }
+
+        final int margin = scale.getInterline();
+
+        for (Relation rel : new ArrayList<>(sig.getRelations(stem, BeamStemRelation.class))) {
+            final Inter beam = sig.getOppositeInter(stem, rel);
+            final double y = LineUtil.yAtX(
+                    ((AbstractBeamInter) beam).getMedian(),
+                    stem.getCenter().x);
+
+            if ((y1 <= (y + margin)) && (y <= (y2 + margin))) {
+                sig.addEdge(beam, half, rel.duplicate());
+            }
+        }
     }
 
     //----------------------//
@@ -3226,6 +3430,9 @@ public class SigReducer
 
             int modifs = 0;
 
+            modifs += splitStemsOfTwoVoices();
+            deleted.addAll(contextualizeAndPurge());
+
             modifs += checkStemEndingHeads();
             deleted.addAll(contextualizeAndPurge());
 
@@ -3354,6 +3561,10 @@ public class SigReducer
         private final Scale.Fraction minRelinkDy = new Scale.Fraction(
                 0.75,
                 "Minimum ordinate distance between two heads on the same side of a stem");
+
+        private final Scale.Fraction minVoiceTail = new Scale.Fraction(
+                1.5,
+                "Minimum tail of a stem beyond its heads, on both sides, to be perhaps two stems");
 
         private final Constant.Ratio maxAlterPieceHeadGrade = new Constant.Ratio(
                 0.4,
