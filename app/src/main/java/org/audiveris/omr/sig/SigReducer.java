@@ -60,6 +60,7 @@ import org.audiveris.omr.sig.inter.Inters;
 import org.audiveris.omr.sig.inter.KeyAlterInter;
 import org.audiveris.omr.sig.inter.LedgerInter;
 import org.audiveris.omr.sig.inter.MeasureCountInter;
+import org.audiveris.omr.sig.inter.OrnamentInter;
 import org.audiveris.omr.sig.inter.RestInter;
 import org.audiveris.omr.sig.inter.SentenceInter;
 import org.audiveris.omr.sig.inter.SlurInter;
@@ -162,7 +163,8 @@ public class SigReducer
 
     /** Inter classes that can overlap with a slur. */
     private static final Class<?>[] slurCompClasses = new Class<?>[] { AbstractFlagInter.class,
-            AlterInter.class, BarlineInter.class, StaffBarlineInter.class };
+            AlterInter.class, BarlineInter.class, OrnamentInter.class,
+            StaffBarlineInter.class };
 
     /** Inter classes that can overlap with a stem. */
     private static final Class<?>[] stemCompClasses = new Class<?>[] { SlurInter.class,
