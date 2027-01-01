@@ -1952,7 +1952,9 @@ public class SigReducer
             final Rectangle wide = alter.getBounds();
             wide.grow(1, margin);
 
-            return wide.contains(inter.getCenter()) && (inter.getShape() == Shape.NOTEHEAD_VOID)
+            return wide.contains(inter.getCenter())
+                    && ((inter.getShape() == Shape.NOTEHEAD_VOID)
+                            || (inter.getShape() == Shape.NOTEHEAD_VOID_SMALL))
                     && (inter.getGrade() < constants.maxAlterPieceHeadGrade.getValue());
         }
 
