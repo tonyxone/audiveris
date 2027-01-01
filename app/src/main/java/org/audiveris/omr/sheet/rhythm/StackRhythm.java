@@ -95,6 +95,9 @@ public class StackRhythm
     /** The dedicated measure stack. */
     private final MeasureStack stack;
 
+    /** Links between the chords of the tuplets to read across two staves. */
+    private final Map<Measure, List<Relation>> tupletLinks = new LinkedHashMap<>();
+
     /** Measures to read without implicit tuplets: they came out short with them. */
     private final Set<Measure> noImplicit = new LinkedHashSet<>();
 
@@ -492,11 +495,42 @@ public class StackRhythm
 
             if (!groups.isEmpty()) {
                 forced.put(measure, groups);
+                linkAcrossStaves(measure, groups);
                 added = true;
             }
         }
 
         return added;
+    }
+
+    //------------------//
+    // linkAcrossStaves //
+    //------------------//
+    /**
+     * Keep in one voice the tuplets that start with a rest in the other staff: the notes would
+     * otherwise go on after the chord before them in their own staff.
+     *
+     * @param measure the measure at hand
+     * @param groups  its tuplets
+     */
+    private void linkAcrossStaves (Measure measure,
+                                   List<List<AbstractChordInter>> groups)
+    {
+        final SIGraph sig = stack.getSystem().getSig();
+
+        for (List<AbstractChordInter> group : groups) {
+            final AbstractChordInter prev = group.get(0);
+            final AbstractChordInter next = group.get(1);
+
+            if (prev.isRest() && (prev.getTopStaff() != next.getTopStaff()) && (sig.getRelation(
+                    prev,
+                    next,
+                    NextInVoiceRelation.class) == null)) {
+                final Relation rel = new NextInVoiceRelation();
+                sig.addEdge(prev, next, rel);
+                tupletLinks.computeIfAbsent(measure, m -> new ArrayList<>()).add(rel);
+            }
+        }
     }
 
     //--------------//
@@ -1456,6 +1490,12 @@ public class StackRhythm
                         measure).size());
             } else {
                 forced.remove(measure);
+
+                for (Relation rel : tupletLinks.getOrDefault(measure, Collections.emptyList())) {
+                    stack.getSystem().getSig().removeEdge(rel);
+                }
+
+                tupletLinks.remove(measure);
                 dropped = true;
             }
         }
@@ -2044,20 +2084,27 @@ public class StackRhythm
             final int interline = first.getSig().getSystem().getSheet().getInterline();
             final int bx = before.getCenter().x;
             AbstractChordInter rest = null;
+            AbstractChordInter otherRest = null;
 
             for (AbstractChordInter chord : chords) {
-                if (chord.isRest() && (chord.getTopStaff() == first.getTopStaff())
-                        && !group.contains(chord)) {
+                if (chord.isRest() && !group.contains(chord)) {
                     final int cx = chord.getCenter().x;
 
-                    if ((cx < x) && (cx >= (bx - interline)) && ((rest == null) || (cx > rest
-                            .getCenter().x))) {
-                        rest = chord;
+                    if ((cx < x) && (cx >= (bx - interline))) {
+                        if (chord.getTopStaff() != first.getTopStaff()) {
+                            if ((otherRest == null) || (cx > otherRest.getCenter().x)) {
+                                otherRest = chord;
+                            }
+                        } else if ((rest == null) || (cx > rest.getCenter().x)) {
+                            rest = chord;
+                        }
                     }
                 }
             }
 
-            before = rest;
+            // Or in the other staff, when a line goes from one hand to the other: an eighth rest
+            // above two eighths of the left hand in Debussy's first Arabesque
+            before = (rest != null) ? rest : otherRest;
         }
 
         if ((before == null) || !d.equals(before.getDurationSansTuplet())) {
