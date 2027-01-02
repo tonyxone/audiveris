@@ -710,6 +710,9 @@ public class StackRhythm
      * whole head where pitches are far apart, as in the multiple stops of Bach's Chaconne:
      * read one after the other, the chords make the bar too long. Consecutive chords can be
      * spaced as tightly in a crowded bar, hence the check on the time.
+     * <p>
+     * A whole note is likewise set aside when the chord of another voice takes its place (Liszt's
+     * Consolation no. 4, bar 32).
      *
      * @param ok the current status
      * @return the new status
@@ -733,8 +736,8 @@ public class StackRhythm
             final List<AbstractChordInter> chords = new ArrayList<>();
 
             for (AbstractChordInter chord : measure.getStandardChords()) {
-                if ((chord.getClass() == HeadChordInter.class) && (chord.getStem() != null)
-                        && (chord.getStemDir() != 0)) {
+                if ((chord.getClass() == HeadChordInter.class) && ((chord.getStem() == null)
+                        || (chord.getStemDir() != 0))) {
                     chords.add(chord);
                 }
             }
@@ -789,12 +792,17 @@ public class StackRhythm
     /**
      * Tell whether two chords on one staff, stemmed the same way on stems of their own and
      * not beamed together, have heads that touch or overlap horizontally.
+     * <p>
+     * One of them may have no stem, and its head is then a bit farther from the other one.
      */
     private static boolean sideBySide (AbstractChordInter one,
                                        AbstractChordInter two)
     {
-        if ((one.getStaff() != two.getStaff()) || (one.getStemDir() != two.getStemDir())
-                || (one.getStem() == two.getStem())
+        final boolean whole = (one.getStem() == null) != (two.getStem() == null);
+
+        if ((one.getStaff() != two.getStaff()) //
+                || (!whole && ((one.getStemDir() != two.getStemDir()) || (one.getStem() == two
+                        .getStem()))) //
                 || ((one.getBeamGroup() != null) && (one.getBeamGroup() == two.getBeamGroup()))) {
             return false;
         }
@@ -804,7 +812,7 @@ public class StackRhythm
                 final Rectangle b1 = n1.getBounds();
                 final Rectangle b2 = n2.getBounds();
 
-                if (4 * GeoUtil.xGap(b1, b2) <= Math.min(b1.width, b2.width)) {
+                if ((whole ? 2 : 4) * GeoUtil.xGap(b1, b2) <= Math.min(b1.width, b2.width)) {
                     return true;
                 }
             }
