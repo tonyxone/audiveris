@@ -85,6 +85,7 @@ import org.audiveris.omr.sig.relation.HeadHeadRelation;
 import org.audiveris.omr.sig.relation.HeadStemRelation;
 import org.audiveris.omr.sig.relation.MeasureRepeatCountRelation;
 import org.audiveris.omr.sig.relation.MultipleRestCountRelation;
+import org.audiveris.omr.sig.relation.NoExclusion;
 import org.audiveris.omr.sig.relation.Relation;
 import org.audiveris.omr.sig.relation.StemPortion;
 import static org.audiveris.omr.sig.relation.StemPortion.STEM_BOTTOM;
@@ -2692,7 +2693,89 @@ public class SigReducer
      */
     public void reduceFoundations ()
     {
+        freeChordsOnBeams();
         reduce(new AdapterForFoundations());
+    }
+
+    //-------------------//
+    // freeChordsOnBeams //
+    //-------------------//
+    /**
+     * Separate a chord from the beam of another voice that passes right over its heads.
+     * <p>
+     * In the first page of Debussy's Danseuses de Delphes, the beams of the inner voice are drawn
+     * broken on each side of the chords they cross, and are read as one beam with no gap. Such a
+     * beam was linked to the stem of the chord, excluded its heads, and the chord was lost.
+     * <p>
+     * A beam is never as close to the heads of its own stem, and the PDF must draw these heads.
+     */
+    private void freeChordsOnBeams ()
+    {
+        final double maxDy = scale.toPixelsDouble(constants.maxBeamOverHeadDy);
+        final List<Inter> stems = sig.inters(StemInter.class);
+
+        for (Inter inter : sig.inters(AbstractBeamInter.class)) {
+            final AbstractBeamInter beam = (AbstractBeamInter) inter;
+            final Line2D median = beam.getMedian();
+
+            if (median == null) {
+                continue;
+            }
+
+            for (Inter other : stems) {
+                final StemInter stem = (StemInter) other;
+                final int x = stem.getCenter().x;
+
+                if ((x <= median.getX1()) || (x >= median.getX2())) {
+                    continue;
+                }
+
+                final BeamStemRelation rel = (BeamStemRelation) sig.getRelation(
+                        beam,
+                        stem,
+                        BeamStemRelation.class);
+
+                if ((rel != null) && (rel.getBeamPortion() != BeamPortion.CENTER)) {
+                    continue;
+                }
+
+                final double y = LineUtil.yAtX(median, x);
+                final List<Inter> heads = new ArrayList<>();
+                boolean above = false; // Is there a head above the beam, or on it?
+                boolean below = false; // Is there a head below the beam, or on it?
+
+                for (Inter head : stem.getHeads()) {
+                    final double dy = head.getCenter().y - y;
+
+                    if ((Math.abs(dy) <= maxDy) && VectorChecker.isDrawn(head)) {
+                        final boolean on = Math.abs(dy) <= (head.getBounds().height / 2.0);
+                        above |= on || (dy < 0);
+                        below |= on || (dy > 0);
+                        heads.add(head);
+                    }
+                }
+
+                if (!above || !below) {
+                    continue;
+                }
+
+                if (beam.isVip() || stem.isVip()) {
+                    logger.info("VIP {} passes over the heads of {}", beam, stem);
+                }
+
+                if (rel != null) {
+                    sig.removeEdge(rel);
+                }
+
+                heads.add(stem);
+
+                for (Inter member : heads) {
+                    if (!sig.containsEdge(member, beam) && !sig.containsEdge(beam, member)) {
+                        sig.addEdge(member, beam, new NoExclusion());
+                    }
+                }
+            }
+        }
     }
 
     //---------------------//
@@ -3230,6 +3313,10 @@ public class SigReducer
     private static class Constants
             extends ConstantSet
     {
+        private final Scale.Fraction maxBeamOverHeadDy = new Scale.Fraction(
+                1.0,
+                "Maximum vertical distance from a head to the beam of another voice over its chord");
+
         private final Constant.Ratio maxAlterPieceHeadGrade = new Constant.Ratio(
                 0.4,
                 "Maximum own grade of a hollow head read on the strokes of an accidental");
