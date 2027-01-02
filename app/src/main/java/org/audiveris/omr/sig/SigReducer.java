@@ -2628,8 +2628,18 @@ public class SigReducer
 
             int modifs; // modifications done in current iteration
 
+            int passes = 0;
+
             while ((modifs = adapter.checkConsistencies()) > 0) {
                 logger.trace("S#{} modifs: {}", system.getId(), modifs);
+
+                // Two checks that undo each other would never end, and the page would be lost
+                if (++passes >= constants.maxPasses.getValue()) {
+                    logger.warn("S#{} checks still not settled after {} passes", system.getId(),
+                            passes);
+
+                    break;
+                }
             }
 
             // Remaining exclusions
@@ -3230,6 +3240,11 @@ public class SigReducer
     private static class Constants
             extends ConstantSet
     {
+        private final Constant.Integer maxPasses = new Constant.Integer(
+                "passes",
+                200,
+                "Maximum number of passes of the consistency checks in a row");
+
         private final Constant.Ratio maxAlterPieceHeadGrade = new Constant.Ratio(
                 0.4,
                 "Maximum own grade of a hollow head read on the strokes of an accidental");
