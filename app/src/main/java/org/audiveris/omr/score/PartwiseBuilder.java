@@ -217,6 +217,8 @@ import org.audiveris.proxymusic.TiedType;
 import org.audiveris.proxymusic.Time;
 import org.audiveris.proxymusic.TimeModification;
 import org.audiveris.proxymusic.TimeSymbol;
+import org.audiveris.proxymusic.Tremolo;
+import org.audiveris.proxymusic.TremoloType;
 import org.audiveris.proxymusic.Tuplet;
 import org.audiveris.proxymusic.TypedText;
 import org.audiveris.proxymusic.Unpitched;
@@ -2833,6 +2835,11 @@ public class PartwiseBuilder
                 }
             }
 
+            // Two-note tremolo? Each note shows the duration of both
+            if (chord.isTremoloHalf()) {
+                processTwoNoteTremolo(chord, isFirstInChord);
+            }
+
             // Duration (not for grace note)
             if (current.pmNote.getGrace() == null) {
                 try {
@@ -3726,6 +3733,33 @@ public class PartwiseBuilder
 
         final List<Time> times = getAttributes().getTime();
         times.add(time);
+    }
+
+    //-----------------------//
+    // processTwoNoteTremolo //
+    //-----------------------//
+    private void processTwoNoteTremolo (AbstractChordInter chord,
+                                        boolean isFirstInChord)
+    {
+        TimeModification timeModification = current.pmNote.getTimeModification();
+
+        if (timeModification == null) {
+            timeModification = factory.createTimeModification();
+            timeModification.setActualNotes(BigInteger.ONE);
+            timeModification.setNormalNotes(BigInteger.ONE);
+            current.pmNote.setTimeModification(timeModification);
+        }
+
+        timeModification.setActualNotes(
+                timeModification.getActualNotes().multiply(BigInteger.valueOf(2)));
+
+        if (isFirstInChord && (chord.getTremoloStrokes() != null)) {
+            final Tremolo tremolo = factory.createTremolo();
+            tremolo.setType(chord.isTremoloStop() ? TremoloType.STOP : TremoloType.START);
+            tremolo.setValue(chord.getTremoloStrokes());
+            getOrnaments().getTrillMarkOrTurnOrDelayedTurn().add(
+                    factory.createOrnamentsTremolo(tremolo));
+        }
     }
 
     //---------------//

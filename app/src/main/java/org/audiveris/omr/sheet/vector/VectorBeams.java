@@ -74,6 +74,16 @@ public class VectorBeams
     private static final Map<SheetStub, List<Beam>> cache = Collections.synchronizedMap(
             new WeakHashMap<>());
 
+    /** The tremolos of each sheet, extracted with its beams. */
+    private static final Map<SheetStub, List<Tremolo>> tremolos = Collections.synchronizedMap(
+            new WeakHashMap<>());
+
+    /** Maximum distance between the strokes of a tremolo and the stems around, in interlines. */
+    private static final double MAX_STROKE_GAP = 2.0;
+
+    /** Maximum distance between the ends of the strokes of a tremolo, in interlines. */
+    private static final double MAX_STROKE_DX = 0.3;
+
     /** Minimum height of a beam side, in interlines. */
     private static final double MIN_HEIGHT = 0.2;
 
@@ -137,6 +147,22 @@ public class VectorBeams
         }
 
         return cache.computeIfAbsent(sheet.getStub(), stub -> extract(sheet));
+    }
+
+    //------------//
+    // tremolosOf //
+    //------------//
+    /**
+     * Report the tremolos between two notes that the PDF page of a sheet draws.
+     *
+     * @param sheet the sheet
+     * @return the drawn tremolos, perhaps none
+     */
+    public static List<Tremolo> tremolosOf (Sheet sheet)
+    {
+        of(sheet);
+
+        return tremolos.getOrDefault(sheet.getStub(), Collections.emptyList());
     }
 
     //---------//
@@ -280,6 +306,7 @@ public class VectorBeams
             collector.processPage(page);
 
             final List<Beam> beams = collector.getBeams();
+            tremolos.put(sheet.getStub(), collector.getTremolos());
             logger.info("Vector beams: {}", beams.size());
 
             return beams;
@@ -382,6 +409,24 @@ public class VectorBeams
         }
     }
 
+    //---------//
+    // Tremolo //
+    //---------//
+    /**
+     * A tremolo between two notes, drawn by the PDF as short beams that touch no stem.
+     *
+     * @param box     the bounds of its strokes, in sheet pixels
+     * @param strokes the number of strokes
+     * @param left    the stem before the strokes
+     * @param right   the stem after the strokes
+     */
+    public static record Tremolo(Rectangle box,
+                                 int strokes,
+                                 Line2D left,
+                                 Line2D right)
+    {
+    }
+
     //---------------//
     // PathCollector //
     //---------------//
@@ -463,6 +508,90 @@ public class VectorBeams
             }
 
             return beams;
+        }
+
+        //-------------//
+        // getTremolos //
+        //-------------//
+        /**
+         * Report the strokes, one above the other, that lie between two stems and touch none.
+         */
+        List<Tremolo> getTremolos ()
+        {
+            final List<Line2D> strokes = new ArrayList<>();
+
+            for (int i = 0; i < medians.size(); i++) {
+                final Line2D median = medians.get(i);
+                final double height = heights.get(i);
+
+                if (stems.stream().noneMatch(stem -> isOnBeam(stem, median, height))) {
+                    strokes.add(median);
+                }
+            }
+
+            final List<Tremolo> found = new ArrayList<>();
+            final double maxDx = MAX_STROKE_DX * interline;
+
+            while (!strokes.isEmpty()) {
+                final Line2D first = strokes.get(0);
+                final List<Line2D> column = new ArrayList<>(List.of(first));
+                boolean grown = true;
+
+                while (grown) {
+                    grown = false;
+
+                    for (Line2D stroke : strokes) {
+                        if (!column.contains(stroke)
+                                && (Math.abs(stroke.getX1() - first.getX1()) <= maxDx)
+                                && (Math.abs(stroke.getX2() - first.getX2()) <= maxDx)
+                                && column.stream().anyMatch(
+                                        s -> Math.abs(s.getY1() - stroke.getY1()) <= (1.5
+                                                * interline))) {
+                            column.add(stroke);
+                            grown = true;
+
+                            break;
+                        }
+                    }
+                }
+
+                strokes.removeAll(column);
+
+                final Rectangle box = new Rectangle(column.get(0).getBounds());
+                column.forEach(stroke -> box.add(stroke.getBounds()));
+
+                final Line2D left = stemBeside(box, true);
+                final Line2D right = stemBeside(box, false);
+
+                if ((left != null) && (right != null)) {
+                    found.add(new Tremolo(box, column.size(), left, right));
+                }
+            }
+
+            return found;
+        }
+
+        /**
+         * Report the closest stem on a side of some strokes, at their height.
+         */
+        private Line2D stemBeside (Rectangle box,
+                                   boolean onLeft)
+        {
+            Line2D best = null;
+            double bestDx = MAX_STROKE_GAP * interline;
+
+            for (Line2D stem : stems) {
+                final double dx = onLeft ? (box.getMinX() - stem.getX1())
+                        : (stem.getX1() - box.getMaxX());
+
+                if ((dx > 0) && (dx <= bestDx) && (stem.getY1() <= (box.getCenterY() + interline))
+                        && (stem.getY2() >= (box.getCenterY() - interline))) {
+                    best = stem;
+                    bestDx = dx;
+                }
+            }
+
+            return best;
         }
 
         /**

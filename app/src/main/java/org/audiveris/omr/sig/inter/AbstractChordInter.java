@@ -101,6 +101,15 @@ public abstract class AbstractChordInter
     @XmlJavaTypeAdapter(type = boolean.class, value = Jaxb.BooleanPositiveAdapter.class)
     private boolean tremoloHalf;
 
+    /** Count of strokes of the two-note tremolo, if any. */
+    @XmlAttribute(name = "tremolo-strokes")
+    private Integer tremoloStrokes;
+
+    /** Whether this chord is the second one of a two-note tremolo. */
+    @XmlAttribute(name = "tremolo-stop")
+    @XmlJavaTypeAdapter(type = boolean.class, value = Jaxb.BooleanPositiveAdapter.class)
+    private boolean tremoloStop;
+
     // Transient data
     //---------------
 
@@ -572,17 +581,60 @@ public abstract class AbstractChordInter
         return tremoloHalf;
     }
 
-    //----------------//
-    // setTremoloHalf //
-    //----------------//
+    //-------------------//
+    // getTremoloStrokes //
+    //-------------------//
     /**
-     * Set whether this chord alternates with another in a two-note tremolo.
+     * Report the count of strokes of the two-note tremolo this chord belongs to.
      *
-     * @param tremoloHalf true if so
+     * @return the count of strokes, null if none
      */
-    public void setTremoloHalf (boolean tremoloHalf)
+    public Integer getTremoloStrokes ()
     {
-        this.tremoloHalf = tremoloHalf;
+        return tremoloStrokes;
+    }
+
+    //---------------//
+    // isTremoloStop //
+    //---------------//
+    /**
+     * Tell whether this chord is the second one of a two-note tremolo.
+     *
+     * @return true if so
+     */
+    public boolean isTremoloStop ()
+    {
+        return tremoloStop;
+    }
+
+    //------------//
+    // setTremolo //
+    //------------//
+    /**
+     * Set this chord as one of the two that alternate in a two-note tremolo.
+     *
+     * @param strokes the count of strokes
+     * @param stop    true for the second chord
+     */
+    public void setTremolo (int strokes,
+                            boolean stop)
+    {
+        tremoloHalf = true;
+        tremoloStrokes = strokes;
+        tremoloStop = stop;
+    }
+
+    //--------------//
+    // resetTremolo //
+    //--------------//
+    /**
+     * Forget that this chord alternates with another in a two-note tremolo.
+     */
+    public void resetTremolo ()
+    {
+        tremoloHalf = false;
+        tremoloStrokes = null;
+        tremoloStop = false;
     }
 
     //----------------------------//

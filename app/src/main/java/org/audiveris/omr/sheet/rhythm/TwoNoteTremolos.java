@@ -27,6 +27,9 @@ import org.audiveris.omr.glyph.Shape;
 import org.audiveris.omr.sheet.Picture;
 import org.audiveris.omr.sheet.Sheet;
 import org.audiveris.omr.sheet.Staff;
+import org.audiveris.omr.sheet.SystemInfo;
+import org.audiveris.omr.sheet.vector.VectorBeams;
+import org.audiveris.omr.sig.SIGraph;
 import org.audiveris.omr.sig.inter.AbstractBeamInter;
 import org.audiveris.omr.sig.inter.AlterInter;
 import org.audiveris.omr.sig.inter.HeadChordInter;
@@ -36,6 +39,7 @@ import org.audiveris.omr.sig.inter.Inters;
 import org.audiveris.omr.sig.inter.RestChordInter;
 import org.audiveris.omr.sig.inter.StemInter;
 
+import org.audiveris.omr.sig.inter.TremoloInter;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -43,6 +47,7 @@ import ij.process.ByteProcessor;
 
 import java.awt.Point;
 import java.awt.Rectangle;
+import java.awt.geom.Line2D;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -55,6 +60,8 @@ import java.util.Map;
  * The strokes drawn between them, like short beams touching no stem, are not recognized as
  * such. Each chord of a pair is read with half its written duration, so that the pair fills
  * the time it is written for, the second chord starting halfway, where it is printed.
+ * <p>
+ * The strokes that a vector PDF draws leave no doubt. Otherwise they are looked for on the image.
  */
 public abstract class TwoNoteTremolos
 {
@@ -84,7 +91,7 @@ public abstract class TwoNoteTremolos
      * @param measure the measure to process
      * @param stemmed true to look at chords with stems as well
      * @param strokes (output) the whole or half rests read on the strokes of the flagged chords
-     * @return true if some chord is flagged
+     * @return true if some chord is flagged, apart from those with strokes drawn by the PDF
      */
     public static boolean detect (Measure measure,
                                   boolean stemmed,
@@ -96,12 +103,14 @@ public abstract class TwoNoteTremolos
         final Map<Staff, List<HeadChordInter>> byStaff = new LinkedHashMap<>();
 
         for (HeadChordInter chord : measure.getHeadChords()) {
-            chord.setTremoloHalf(false);
+            chord.resetTremolo();
 
             if (!chord.isRemoved() && (chord.getStaff() != null)) {
                 byStaff.computeIfAbsent(chord.getStaff(), s -> new ArrayList<>()).add(chord);
             }
         }
+
+        flagDrawn(measure);
 
         if (buf == null) {
             return false;
@@ -120,10 +129,16 @@ public abstract class TwoNoteTremolos
 
                 if ((stemmed || ((c1.getStem() == null) && (c2.getStem() == null)))
                         && isCandidate(c1) && isCandidate(c2) && c1.getDurationSansTuplet().equals(
-                        c2.getDurationSansTuplet()) && hasStrokes(buf, c1, c2, interline, beams)) {
+                        c2.getDurationSansTuplet())) {
+                    final int count = countStrokes(buf, c1, c2, interline, beams);
+
+                    if (count == 0) {
+                        continue;
+                    }
+
                     logger.debug("{} two-note tremolo {} {}", measure, c1, c2);
-                    c1.setTremoloHalf(true);
-                    c2.setTremoloHalf(true);
+                    c1.setTremolo(count, false);
+                    c2.setTremolo(count, true);
                     found = true;
                     strokes.addAll(strokeRests(measure, c1, c2));
                     i++;
@@ -132,6 +147,70 @@ public abstract class TwoNoteTremolos
         }
 
         return found;
+    }
+
+    //-----------//
+    // flagDrawn //
+    //-----------//
+    /**
+     * Flag the chords of a measure with the strokes of a tremolo drawn by the PDF between them.
+     * <p>
+     * Notes of another voice may be played under the tremolo, as in Liszt's La Campanella.
+     *
+     * @param measure the measure to process
+     */
+    private static void flagDrawn (Measure measure)
+    {
+        final SystemInfo system = measure.getStack().getSystem();
+        final SIGraph sig = system.getSig();
+        final double maxDx = constants.maxStemDx.getValue() * system.getSheet().getInterline();
+
+        for (VectorBeams.Tremolo drawn : VectorBeams.tremolosOf(system.getSheet())) {
+            final HeadChordInter c1 = chordOf(drawn.left(), measure, maxDx);
+            final HeadChordInter c2 = chordOf(drawn.right(), measure, maxDx);
+
+            if ((c1 == null) || (c2 == null) || (c1 == c2) || !isCandidate(c1) || !isCandidate(c2)
+                    || !c1.getDurationSansTuplet().equals(c2.getDurationSansTuplet())) {
+                continue;
+            }
+
+            logger.debug("{} drawn two-note tremolo {} {}", measure, c1, c2);
+            c1.setTremolo(drawn.strokes(), false);
+            c2.setTremolo(drawn.strokes(), true);
+
+            // The strokes are no rests, and no tremolo of a single note
+            for (RestChordInter rest : new ArrayList<>(measure.getRestChords())) {
+                if (rest.getBounds().intersects(drawn.box()) && isBlockRest(rest)) {
+                    rest.remove();
+                }
+            }
+
+            for (Inter inter : sig.inters(TremoloInter.class)) {
+                if (inter.getBounds().intersects(drawn.box())) {
+                    inter.remove();
+                }
+            }
+        }
+    }
+
+    /**
+     * Report the chord of a measure with the provided drawn stem, if any.
+     */
+    private static HeadChordInter chordOf (Line2D stem,
+                                           Measure measure,
+                                           double maxDx)
+    {
+        for (HeadChordInter chord : measure.getHeadChords()) {
+            final Rectangle box = (chord.getStem() != null) ? chord.getStem().getBounds() : null;
+
+            if (!chord.isRemoved() && (box != null)
+                    && (Math.abs(box.getCenterX() - stem.getX1()) <= maxDx)
+                    && (box.y < stem.getY2()) && ((box.y + box.height) > stem.getY1())) {
+                return chord;
+            }
+        }
+
+        return null;
     }
 
     //-------------//
@@ -153,16 +232,21 @@ public abstract class TwoNoteTremolos
             final Point center = chord.getCenter();
 
             if ((center.x > x1) && (center.x < x2) && (chord.getStaff() == c1.getStaff())) {
-                final List<? extends Inter> notes = chord.getNotes();
-
-                if (!notes.isEmpty() && ((notes.get(0).getShape() == Shape.WHOLE_REST) || (notes
-                        .get(0).getShape() == Shape.HALF_REST))) {
+                if (isBlockRest(chord)) {
                     rests.add(chord);
                 }
             }
         }
 
         return rests;
+    }
+
+    private static boolean isBlockRest (RestChordInter chord)
+    {
+        final List<? extends Inter> notes = chord.getNotes();
+
+        return !notes.isEmpty() && ((notes.get(0).getShape() == Shape.WHOLE_REST) || (notes.get(0)
+                .getShape() == Shape.HALF_REST));
     }
 
     //-------------//
@@ -178,19 +262,19 @@ public abstract class TwoNoteTremolos
                 && !chord.getNotes().get(0).getShape().isSmallHead();
     }
 
-    //------------//
-    // hasStrokes //
-    //------------//
+    //--------------//
+    // countStrokes //
+    //--------------//
     /**
-     * Tell whether 2 to 4 strokes, of beam thickness and close on top of one another, run
+     * Report the count of strokes of a tremolo, 0 if none. It is found if 2 to 4 strokes, of beam thickness and close on top of one another, run
      * over some length between the stems of two chords (or their heads for stemless ones),
      * where no beam was recognized.
      */
-    private static boolean hasStrokes (ByteProcessor buf,
-                                       HeadChordInter c1,
-                                       HeadChordInter c2,
-                                       int interline,
-                                       List<Inter> beams)
+    private static int countStrokes (ByteProcessor buf,
+                                     HeadChordInter c1,
+                                     HeadChordInter c2,
+                                     int interline,
+                                     List<Inter> beams)
     {
         final StemInter s1 = c1.getStem();
         final StemInter s2 = c2.getStem();
@@ -210,7 +294,7 @@ public abstract class TwoNoteTremolos
         final int gap = right - left;
 
         if ((gap < interline) || (gap > constants.maxGap.getValue() * interline)) {
-            return false;
+            return 0;
         }
 
         final int y0 = Math.max(0, Math.min(b1.y, b2.y) - interline);
@@ -226,7 +310,7 @@ public abstract class TwoNoteTremolos
 
         for (Inter beam : beams) {
             if (beam.getBounds().intersects(chordsArea)) {
-                return false;
+                return 0;
             }
         }
 
@@ -245,6 +329,7 @@ public abstract class TwoNoteTremolos
         final double maxSpacing = constants.maxSpacing.getValue() * interline;
         int span = 0;
         int best = 0;
+        int count = 0;
 
         for (int x = left + 1; x < right; x++) {
             int strokes = 0;
@@ -272,10 +357,14 @@ public abstract class TwoNoteTremolos
             }
 
             span = (close && (strokes >= 2) && (strokes <= 4)) ? span + 1 : 0;
-            best = Math.max(best, span);
+
+            if (span > best) {
+                best = span;
+                count = strokes;
+            }
         }
 
-        return best >= constants.minSpan.getValue() * interline;
+        return (best >= (constants.minSpan.getValue() * interline)) ? count : 0;
     }
 
     //---------//
@@ -302,6 +391,10 @@ public abstract class TwoNoteTremolos
     private static class Constants
             extends ConstantSet
     {
+        private final Constant.Ratio maxStemDx = new Constant.Ratio(
+                0.4,
+                "Maximum distance between a stem drawn by the PDF and the one read, in interlines");
+
         private final Constant.Ratio maxGap = new Constant.Ratio(
                 11.0,
                 "Maximum gap between the chords of a tremolo, in interlines");
