@@ -691,8 +691,8 @@ public class SlotsRetriever
 
         // The closest chords first, since a chord may be adjacent to two beamed chords in a row
         pairs.sort(
-                Comparator.comparingInt(
-                        pair -> Math.abs(pair[1].getCenter().x - pair[0].getCenter().x)));
+                Comparator.comparingDouble(
+                        pair -> Math.abs(xOffset(pair[1]) - xOffset(pair[0]))));
 
         for (AbstractChordInter[] pair : pairs) {
             final AbstractChordInter ch1 = pair[0];
