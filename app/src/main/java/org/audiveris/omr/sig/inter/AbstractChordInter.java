@@ -1339,6 +1339,9 @@ public abstract class AbstractChordInter
     //----------------//
     /**
      * Push time information via tie structure, if any.
+     * <p>
+     * The tied chord may come after the next chords of the beam group: in the first bar of
+     * Debussy's Clair de lune, the beam goes on with the other hand before the tied chord.
      */
     public void pushTimeViaTie ()
     {
@@ -1348,11 +1351,66 @@ public abstract class AbstractChordInter
         for (AbstractChordInter ch : tied) {
             // Make sure the tied chords belong to the same measure
             if (measure == ch.measure) {
-                ch.setTimeOffset(getEndTime());
+                ch.setTimeOffset(getEndTimeBefore(ch));
 
                 ch.pushTime(); // If possible, push further
             }
         }
+    }
+
+    //------------------//
+    // getEndTimeBefore //
+    //------------------//
+    /**
+     * Report the end time of this chord or, if later, of the last chord of its beam group which is
+     * clearly on the left of the provided chord.
+     *
+     * @param next a chord tied to this one
+     * @return the time when the next chord can start
+     */
+    private Rational getEndTimeBefore (AbstractChordInter next)
+    {
+        Rational end = getEndTime();
+
+        for (AbstractChordInter chord : getGroupChordsBefore(next)) {
+            final Rational chordEnd = (chord.getTimeOffset() != null) ? chord.getEndTime() : null;
+
+            if ((chordEnd != null) && (end != null) && (chordEnd.compareTo(end) > 0)) {
+                end = chordEnd;
+            }
+        }
+
+        return end;
+    }
+
+    //----------------------//
+    // getGroupChordsBefore //
+    //----------------------//
+    /**
+     * Report the chords of the beam group between this chord and the provided one.
+     *
+     * @param next a chord tied to this one
+     * @return the next chords of the group which are clearly on the left of the provided chord
+     */
+    private List<AbstractChordInter> getGroupChordsBefore (AbstractChordInter next)
+    {
+        final List<AbstractChordInter> chords = new ArrayList<>();
+        final BeamGroupInter group = getBeamGroup();
+
+        if ((group != null) && (next.getBeamGroup() != group)) {
+            final int minX = getCenter().x;
+            final double maxX = next.getCenter().x - (1.5 * getBounds().width);
+
+            for (AbstractChordInter chord : group.getChords()) {
+                final int x = chord.getCenter().x;
+
+                if ((chord != this) && (chord.measure == measure) && (x > minX) && (x < maxX)) {
+                    chords.add(chord);
+                }
+            }
+        }
+
+        return chords;
     }
 
     //--------------------------//
@@ -1531,8 +1589,11 @@ public abstract class AbstractChordInter
 
             for (AbstractChordInter chord : tied) {
                 // Make sure the tied chords belong to the same measure, a small one taking its
-                // voice from the chord it is a grace of
-                if ((this.measure == chord.measure) && !(chord instanceof SmallChordInter)) {
+                // voice from the chord it is a grace of.
+                // One that comes after the next chords of the beam group may find another chord
+                // in this voice at that time
+                if ((this.measure == chord.measure) && !(chord instanceof SmallChordInter)
+                        && getGroupChordsBefore(chord).isEmpty()) {
                     chord.setVoice(voice);
                 }
             }
