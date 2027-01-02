@@ -404,6 +404,7 @@ public class StackRhythm
             ok = retryLateEntries(ok);
             ok = retryHiddenRests(ok);
             ok = retryEntriesByPlace(ok);
+            ok = retryRunsByPlace(ok);
 
             if (!ok) {
                 logger.info("{}{} no correct rhythm", stack.getSystem().getLogPrefix(), stack);
@@ -1432,6 +1433,222 @@ public class StackRhythm
         }
 
         return Collections.emptyMap();
+    }
+
+    //------------------//
+    // retryRunsByPlace //
+    //------------------//
+    /**
+     * Read again the measures still too long with the runs of beamed notes as tuplets that last
+     * as long as the notes of the other hand below them, kept so only where the measure then fits.
+     * <p>
+     * Long runs often get no tuplet number: in bars 78 and 79 of Liszt's La Campanella, 16 thirty
+     * seconds are played over the first half of a 6/8 measure, as its left hand tells.
+     *
+     * @param ok the current status
+     * @return the new status
+     */
+    private boolean retryRunsByPlace (boolean ok)
+    {
+        final Rational expected = stack.getExpectedDuration();
+
+        if ((expected == null) || stack.isImplicit()) {
+            return ok;
+        }
+
+        final Map<Measure, List<List<AbstractChordInter>>> tried = new LinkedHashMap<>();
+        final Map<Measure, List<List<AbstractChordInter>>> before = new LinkedHashMap<>();
+
+        for (Measure measure : stack.getMeasures()) {
+            if (fits(measure, expected) || !isLong(measure, expected) || lateEntries.containsKey(
+                    measure)) {
+                continue;
+            }
+
+            final List<List<AbstractChordInter>> groups = new ArrayList<>();
+
+            for (Staff staff : measure.getPart().getStaves()) {
+                groups.addAll(runsByPlace(measure, staff, expected));
+            }
+
+            if (!groups.isEmpty()) {
+                before.put(measure, forced.put(measure, groups));
+                tried.put(measure, groups);
+            }
+        }
+
+        if (tried.isEmpty()) {
+            return ok;
+        }
+
+        final boolean result = doProcess();
+        boolean dropped = false;
+
+        for (Map.Entry<Measure, List<List<AbstractChordInter>>> entry : tried.entrySet()) {
+            final Measure measure = entry.getKey();
+
+            if (fits(measure, expected) && isSequential(measure) && (disorder(measure) < 2)) {
+                logger.info("{} too long, read with runs placed by the other hand", measure);
+            } else {
+                logger.debug(
+                        "{} {} runs not kept, fits:{} sequential:{} disorder:{}",
+                        measure,
+                        entry.getValue().size(),
+                        fits(measure, expected),
+                        isSequential(measure),
+                        disorder(measure));
+                forced.remove(measure);
+
+                if (before.get(measure) != null) {
+                    forced.put(measure, before.get(measure));
+                }
+
+                entry.getValue().forEach(forcedFactors::remove);
+                dropped = true;
+            }
+        }
+
+        return dropped ? doProcess() : result;
+    }
+
+    /**
+     * Look in a staff for the runs of beamed notes that take longer than the notes of the other
+     * hand below them, and set their tuplet factor.
+     *
+     * @param measure  the measure at hand
+     * @param staff    the staff to inspect
+     * @param expected the expected duration of measure
+     * @return the runs found, perhaps none
+     */
+    private List<List<AbstractChordInter>> runsByPlace (Measure measure,
+                                                        Staff staff,
+                                                        Rational expected)
+    {
+        final List<List<AbstractChordInter>> runs = new ArrayList<>();
+        final Map<AbstractChordInter, Rational> marks = steadyChords(measure, staff, expected);
+
+        if (marks.isEmpty()) {
+            return runs;
+        }
+
+        final int sameX = sameAbscissa(measure);
+        final Set<AbstractChordInter> chords = measure.getStandardChords();
+
+        for (BeamGroupInter bg : measure.getBeamGroups()) {
+            final List<AbstractChordInter> run = new ArrayList<>(bg.getChords());
+
+            if ((run.size() < 3) || !isPlainRun(run) || !chords.containsAll(run)
+                    || run.stream().anyMatch(chord -> chord.getStaff() != staff)) {
+                continue;
+            }
+
+            Collections.sort(run, Inters.byCenterAbscissa);
+
+            final int xLast = run.get(run.size() - 1).getCenter().x;
+            AbstractChordInter next = null;
+
+            for (AbstractChordInter chord : chords) {
+                final int x = chord.getCenter().x;
+
+                if ((chord.getStaff() == staff) && (x > (xLast + sameX)) && ((next == null)
+                        || (x < next.getCenter().x))) {
+                    next = chord;
+                }
+            }
+
+            final Rational start = timeAt(run.get(0), marks, sameX);
+            final Rational end = (next != null) ? timeAt(next, marks, sameX) : expected;
+
+            if ((start == null) || (end == null)) {
+                continue;
+            }
+
+            // A beam may go on from one note of the other hand to the next
+            final Map<AbstractChordInter, Rational> notes = new LinkedHashMap<>(marks);
+            notes.keySet().removeIf(AbstractChordInter::isRest);
+
+            final List<List<AbstractChordInter>> parts = new ArrayList<>();
+            final List<Rational> times = new ArrayList<>();
+
+            for (AbstractChordInter chord : run) {
+                final Rational time = parts.isEmpty() ? start : timeAt(chord, notes, sameX);
+
+                if (parts.isEmpty() || (time != null)) {
+                    parts.add(new ArrayList<>());
+                    times.add(time);
+                }
+
+                parts.get(parts.size() - 1).add(chord);
+            }
+
+            times.add(end);
+
+            if (!addRuns(parts, times, runs)) {
+                addRuns(List.of(run), List.of(start, end), runs);
+            }
+        }
+
+        return runs;
+    }
+
+    /**
+     * Set the tuplet factor of each of the consecutive parts of a run.
+     *
+     * @param parts the parts, from left to right
+     * @param times the start of each part, then the end of the last one
+     * @param runs  (output) the parts that make tuplets
+     * @return false, with nothing set, if a part cannot be a tuplet of its duration
+     */
+    private boolean addRuns (List<List<AbstractChordInter>> parts,
+                             List<Rational> times,
+                             List<List<AbstractChordInter>> runs)
+    {
+        final Map<List<AbstractChordInter>, DurationFactor> factors = new LinkedHashMap<>();
+
+        for (int i = 0; i < parts.size(); i++) {
+            final List<AbstractChordInter> part = parts.get(i);
+            final int count = part.size();
+            final Rational normal = times.get(i + 1).minus(times.get(i)).divides(
+                    part.get(0).getDurationSansTuplet());
+
+            if ((normal.den != 1) || (normal.num < 1) || (normal.num > count)) {
+                return false;
+            }
+
+            if (normal.num < count) {
+                if (count < 3) {
+                    return false;
+                }
+
+                factors.put(part, new DurationFactor(normal.num, count));
+            }
+        }
+
+        forcedFactors.putAll(factors);
+        runs.addAll(factors.keySet());
+
+        return true;
+    }
+
+    /**
+     * Report the time of the chord of the other hand played at once with a chord.
+     *
+     * @param chord the chord
+     * @param marks the chords of the other hand, with their start
+     * @param sameX maximum abscissa distance between chords played at once
+     * @return the time found, or null
+     */
+    private static Rational timeAt (AbstractChordInter chord,
+                                    Map<AbstractChordInter, Rational> marks,
+                                    int sameX)
+    {
+        for (Map.Entry<AbstractChordInter, Rational> entry : marks.entrySet()) {
+            if (Math.abs(entry.getKey().getCenter().x - chord.getCenter().x) <= sameX) {
+                return entry.getValue();
+            }
+        }
+
+        return null;
     }
 
     //------------------//
