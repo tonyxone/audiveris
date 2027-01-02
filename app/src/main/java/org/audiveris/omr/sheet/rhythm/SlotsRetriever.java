@@ -663,6 +663,8 @@ public class SlotsRetriever
      */
     private void inspectAdjacencies (List<AbstractChordInter> stdChords)
     {
+        final List<AbstractChordInter[]> pairs = new ArrayList<>();
+
         for (int i = 0; i < stdChords.size(); i++) {
             final AbstractChordInter ch1 = stdChords.get(i);
             final Rectangle box1 = ch1.getBounds();
@@ -681,15 +683,59 @@ public class SlotsRetriever
                 final int yOverlap = GeoUtil.yOverlap(box1, box2);
 
                 if ((yOverlap > params.maxVerticalOverlap) && areAdjacent(ch1, ch2)) {
-                    setRel(ch1, ch2, EQUAL);
-                    setRel(ch2, ch1, EQUAL);
-
-                    if (ch1.getStemDir() == ch2.getStemDir()) {
-                        shareEquals(ch1, ch2);
-                    }
+                    pairs.add(new AbstractChordInter[] { ch1, ch2 });
                 }
             }
         }
+
+        // The closest chords first, since a chord may be adjacent to two beamed chords in a row
+        pairs.sort(
+                Comparator.comparingInt(
+                        pair -> Math.abs(pair[1].getCenter().x - pair[0].getCenter().x)));
+
+        for (AbstractChordInter[] pair : pairs) {
+            final AbstractChordInter ch1 = pair[0];
+            final AbstractChordInter ch2 = pair[1];
+
+            if ((getRel(ch1, ch2) != null) || isEqualToSeparate(ch1, ch2) || isEqualToSeparate(
+                    ch2,
+                    ch1)) {
+                continue;
+            }
+
+            setRel(ch1, ch2, EQUAL);
+            setRel(ch2, ch1, EQUAL);
+
+            if (ch1.getStemDir() == ch2.getStemDir()) {
+                shareEquals(ch1, ch2);
+            }
+        }
+    }
+
+    //-------------------//
+    // isEqualToSeparate //
+    //-------------------//
+    /**
+     * Tell whether a chord is equal to some chord known to come before or after another one, as
+     * the quarter played with the seventh of eight beamed notes cannot be played with the last
+     * one too (Chopin's Prelude op. 28 no. 15, bar 61).
+     *
+     * @param chord the chord
+     * @param other the other chord
+     * @return true if so
+     */
+    private boolean isEqualToSeparate (AbstractChordInter chord,
+                                       AbstractChordInter other)
+    {
+        for (AbstractChordInter equal : getEquals(chord)) {
+            final Rel rel = getRel(equal, other);
+
+            if ((rel == BEFORE) || (rel == AFTER)) {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     //--------------//
