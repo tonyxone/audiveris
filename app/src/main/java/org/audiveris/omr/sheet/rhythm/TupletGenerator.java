@@ -316,7 +316,8 @@ public class TupletGenerator
 
         for (AbstractChordInter ch : chords) {
             final TupletInter tuplet = ch.getTuplet();
-            final boolean explicit = (tuplet != null) && !tuplet.isImplicit();
+            final boolean explicit = ((tuplet != null) && !tuplet.isImplicit())
+                    || ch.isTremoloHalf();
             final Rational dur = explicit ? ch.getDuration() : ch.getDurationSansTuplet();
 
             if (dur == null) {
@@ -653,6 +654,10 @@ public class TupletGenerator
 
         // Extend to beam group?
         for (AbstractChordInter chord : group) {
+            if (chord.isTremoloHalf()) {
+                continue; // A tremolo is no part of a tuplet with other notes
+            }
+
             final BeamGroupInter bg = chord.getBeamGroup();
 
             if (bg != null) {
@@ -664,6 +669,10 @@ public class TupletGenerator
             } else {
                 extGroup.add(chord);
             }
+        }
+
+        if (extGroup.isEmpty()) {
+            return tuplets;
         }
 
         Collections.sort(extGroup, Inters.byCenterAbscissa);

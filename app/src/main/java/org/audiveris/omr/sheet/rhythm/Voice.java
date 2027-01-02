@@ -438,7 +438,10 @@ public class Voice
         Rational voiceDur = Rational.ZERO;
 
         for (AbstractChordInter ch : chords) {
-            voiceDur = voiceDur.plus(ch.getDurationSansTuplet());
+            final Rational dur = ch.getDurationSansTuplet();
+
+            // The two notes of a tremolo show the duration of both
+            voiceDur = voiceDur.plus(ch.isTremoloHalf() ? dur.divides(2) : dur);
         }
 
         return voiceDur;
