@@ -646,6 +646,28 @@ public abstract class VectorChecker
         return isDrawn(vectorSymbols, inter, kind, margin);
     }
 
+    /**
+     * Tell whether the PDF draws, at the provided location, a dot with a font that has the same
+     * character for augmentation dots and staccato dots.
+     *
+     * @param sheet  the sheet at hand
+     * @param center the center of the recognized dot
+     * @return true if so
+     */
+    public static boolean isPlainDot (Sheet sheet,
+                                      Point center)
+    {
+        final double margin = sheet.getScale().toPixelsDouble(constants.centerMargin);
+
+        return !VectorSymbols.of(sheet).intersected(
+                VectorSymbols.Category.PLAIN_DOT,
+                new Rectangle2D.Double(
+                        center.x - margin,
+                        center.y - margin,
+                        2 * margin,
+                        2 * margin)).isEmpty();
+    }
+
     private static boolean isDrawn (VectorSymbols vectorSymbols,
                                     Inter inter,
                                     Kind kind,

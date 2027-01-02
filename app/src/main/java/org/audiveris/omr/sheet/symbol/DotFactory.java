@@ -638,9 +638,9 @@ public class DotFactory
         drawn.clear();
 
         for (Dot dot : dots) {
-            if ((dot.getGlyph() != null) && VectorChecker.isDrawn(
+            if ((dot.getGlyph() != null) && (VectorChecker.isDrawn(
                     system.getSheet(),
-                    new AugmentationDotInter(dot.getGlyph(), 1.0))) {
+                    new AugmentationDotInter(dot.getGlyph(), 1.0)) || isPlainColumnDot(dot))) {
                 drawn.add(dot);
             }
         }
@@ -675,6 +675,37 @@ public class DotFactory
         }
 
         return linked;
+    }
+
+    //------------------//
+    // isPlainColumnDot //
+    //------------------//
+    /**
+     * Tell whether a dot is drawn with a character which can also be a staccato, as the fonts of
+     * Finale do, and has no head right above or below.
+     */
+    private boolean isPlainColumnDot (Dot dot)
+    {
+        final Point center = GeoUtil.center(dot.getBounds());
+
+        if (!VectorChecker.isPlainDot(system.getSheet(), center)) {
+            return false;
+        }
+
+        final int maxDy = 4 * system.getSheet().getInterline();
+
+        for (Inter chord : interFactory.getSystemHeadChords()) {
+            for (Inter head : ((HeadChordInter) chord).getNotes()) {
+                final Rectangle box = head.getBounds();
+
+                if ((center.x >= box.x) && (center.x <= (box.x + box.width)) && (Math.abs(
+                        head.getCenter().y - center.y) <= maxDy)) {
+                    return false;
+                }
+            }
+        }
+
+        return true;
     }
 
     //----------//
