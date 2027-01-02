@@ -49,6 +49,7 @@ import org.audiveris.omr.sheet.grid.LineInfo;
 import org.audiveris.omr.sheet.vector.VectorChecker;
 import org.audiveris.omr.sheet.vector.VectorSymbols;
 import org.audiveris.omr.sig.SIGraph;
+import org.audiveris.omr.sig.inter.AbstractFlagInter;
 import org.audiveris.omr.sig.inter.ClefInter;
 import org.audiveris.omr.sig.inter.DynamicsInter;
 import org.audiveris.omr.sig.inter.FermataInter;
@@ -89,6 +90,7 @@ import java.util.Arrays;
 import java.util.Collections;
 import java.util.EnumSet;
 import java.util.HashSet;
+import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
@@ -749,6 +751,8 @@ public class SymbolsBuilder
             final Rectangle box = glyph.getBounds();
             final double area = box.getWidth() * box.getHeight();
 
+            removeFlagPieces(box);
+
             if (system.getSig().inters(FlagInter.class).stream().anyMatch(f -> {
                 final Rectangle common = f.getBounds().intersection(box);
 
@@ -800,6 +804,48 @@ public class SymbolsBuilder
                 if (!sig.containsEdge(flag, other) && !sig.containsEdge(other, flag)) {
                     sig.addEdge(flag, other, new NoExclusion());
                 }
+            }
+        }
+    }
+
+    //------------------//
+    // removeFlagPieces //
+    //------------------//
+    /**
+     * Among the flags of one stem read within a flag the PDF draws, keep only the largest.
+     * <p>
+     * A tie that starts at a flagged note crosses its flag, and the classifier proposes the whole
+     * flag and a piece of it. With two flags the eighth was a sixteenth, too short for its triplet,
+     * whose sign was then dropped (Jonny May's Happy Birthday, bar 81).
+     *
+     * @param box the bounds of the drawn flag
+     */
+    private void removeFlagPieces (Rectangle box)
+    {
+        final Map<Inter, Double> areas = new LinkedHashMap<>();
+
+        for (Inter flag : system.getSig().inters(AbstractFlagInter.class)) {
+            final Rectangle bounds = flag.getBounds();
+            final Rectangle common = bounds.intersection(box);
+
+            if (!common.isEmpty()) {
+                final double area = common.getWidth() * common.getHeight();
+
+                if (area >= (0.9 * bounds.width * bounds.height)) {
+                    areas.put(flag, area);
+                }
+            }
+        }
+
+        for (Inter piece : areas.keySet()) {
+            final Set<Inter> stems = stemsOf(piece);
+
+            if (areas.keySet().stream().anyMatch(
+                    whole -> (areas.get(whole) > areas.get(piece)) && !Collections.disjoint(
+                            stems,
+                            stemsOf(whole)))) {
+                logger.debug("{} removed, a piece of a drawn flag", piece);
+                piece.remove();
             }
         }
     }
