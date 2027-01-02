@@ -331,7 +331,9 @@ public class HeadInter
 
         clone.setGlyph(this.glyph);
 
-        if (impacts == null) {
+        // The grade of this head may have been raised above the one of its impacts, when the PDF
+        // draws this head
+        if ((impacts == null) || (getGrade() > clone.getGrade())) {
             clone.setGrade(getGrade());
         }
 
