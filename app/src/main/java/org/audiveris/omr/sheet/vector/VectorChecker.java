@@ -156,7 +156,8 @@ public abstract class VectorChecker
 
             // So is a dot on an accidental the PDF draws, as the bit of a sharp's right stem left
             // out once small heads are read, which made a dotted note in Mozart's Rondo alla Turca,
-            // or on a parenthesis, as the one of a cautionary head in Pachelbel's Canon (bar 61)
+            // or on a parenthesis, as the one of a cautionary head in Pachelbel's Canon (bar 61),
+            // or on a rest, whose hooks read as staccatos took the place of the rest itself
             if (!same && (kind.category == Category.DOT) && isOnAccidental(vectorSymbols, inter)) {
                 if (inter.isVip()) {
                     logger.info("VIP {} is a piece of an accidental", inter);
@@ -353,6 +354,9 @@ public abstract class VectorChecker
      * A beam linked to its stems wins the same way over a rest drawn right under it, as the
      * 16th rests between the beamed notes of the left hand in bar 200 of Liszt's second
      * Ballade: the notes of that voice then follow one another with no rest between.
+     * <p>
+     * So does a note head of another voice the PDF draws, whose corner touches the rest, as the
+     * eighth rests of the left hand in August, of Tchaikovsky's Seasons (op. 37).
      *
      * @param system the system to process
      * @param drawn  the recognized symbols the PDF draws
@@ -363,6 +367,16 @@ public abstract class VectorChecker
         final var sig = system.getSig();
         final List<Inter> covers = sig.inters(new Class[] { SlurInter.class,
                 AbstractBeamInter.class });
+
+        for (Inter head : sig.inters(HeadInter.class)) {
+            if (isDrawn(head)) {
+                covers.add(head);
+
+                if (((HeadInter) head).getChord() != null) {
+                    covers.add(((HeadInter) head).getChord());
+                }
+            }
+        }
 
         for (Inter rest : drawn) {
             if (!(rest instanceof RestInter)) {
@@ -543,8 +557,8 @@ public abstract class VectorChecker
     // isOnAccidental //
     //----------------//
     /**
-     * Tell whether the center of a recognized symbol lies within an accidental or a
-     * parenthesis the PDF draws, and on no note head.
+     * Tell whether the center of a recognized symbol lies within an accidental, a parenthesis
+     * or a rest the PDF draws, and on no note head.
      */
     private static boolean isOnAccidental (VectorSymbols vectorSymbols,
                                            Inter inter)
@@ -556,7 +570,8 @@ public abstract class VectorChecker
             return false;
         }
 
-        for (Category category : new Category[] { Category.ACCIDENTAL, Category.PARENTHESIS }) {
+        for (Category category : new Category[] { Category.ACCIDENTAL, Category.PARENTHESIS,
+                Category.REST }) {
             for (Symbol symbol : vectorSymbols.intersected(category, spot)) {
                 if (symbol.bounds().contains(center.x, center.y)) {
                     return true;
