@@ -188,8 +188,58 @@ public class TupletsBuilder
             }
         }
 
+        for (TupletInter tuplet : stack.getTuplets()) {
+            if (!tuplet.isManual() && VectorChecker.isDrawnTuplet(tuplet)) {
+                keepWholeBeamGroup(tuplet);
+            }
+        }
+
         dropWideSigns();
         separateSharedChords();
+    }
+
+    //--------------------//
+    // keepWholeBeamGroup //
+    //--------------------//
+    /**
+     * When the chords of a tuplet sign leave out some chords of their beam group, link the sign to
+     * the chords it is centered on, if they leave none.
+     * <p>
+     * An eighth and a sixteenth rest make a small tuplet by themselves, within a beam group of two
+     * eighths, this rest and a sixteenth (Chopin's Etude op. 10 no. 12, bar 52).
+     *
+     * @param tuplet the sign, drawn by the PDF
+     */
+    private void keepWholeBeamGroup (TupletInter tuplet)
+    {
+        final List<AbstractChordInter> old = new ArrayList<>(tuplet.getChords());
+
+        if (old.isEmpty() || !cutsBeamGroup(old, lineOf(old.get(0)))) {
+            return;
+        }
+
+        final SIGraph sig = stack.getSystem().getSig();
+        sig.getRelations(tuplet, ChordTupletRelation.class).forEach(sig::removeEdge);
+
+        final List<AbstractChordInter> centered = getCenteredChords(tuplet);
+        final boolean better = !centered.isEmpty() && centered.containsAll(old) && !cutsBeamGroup(
+                centered,
+                lineOf(centered.get(0)));
+
+        for (AbstractChordInter chord : better ? centered : old) {
+            new Link(chord, new ChordTupletRelation(tuplet.getShape()), false).applyTo(tuplet);
+        }
+    }
+
+    /**
+     * Report all the chords of the stack in the staff of the provided chord.
+     */
+    private List<AbstractChordInter> lineOf (AbstractChordInter chord)
+    {
+        final List<AbstractChordInter> line = new ArrayList<>(stack.getStandardChords());
+        line.removeIf(c -> c.getTopStaff() != chord.getTopStaff());
+
+        return line;
     }
 
     //-------------------//
