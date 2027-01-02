@@ -1767,7 +1767,8 @@ public class StackRhythm
     //-----------------//
     private static boolean isRestSextuplet (List<AbstractChordInter> group)
     {
-        return (group.size() == 6) && group.get(0).isRest();
+        return (group.size() == 6) && group.get(0).isRest() && (group.stream().filter(
+                AbstractChordInter::isRest).count() == 1);
     }
 
     //-------------//
@@ -1814,7 +1815,11 @@ public class StackRhythm
             }
 
             if (group.size() == 5) {
-                final List<AbstractChordInter> six = withRestBefore(group, chords);
+                List<AbstractChordInter> six = withRestBefore(group, chords);
+
+                if (six == null) {
+                    six = withRestAfter(group, chords);
+                }
 
                 if (six != null) {
                     group = six;
@@ -1947,6 +1952,64 @@ public class StackRhythm
         return triplets;
     }
 
+    //---------------//
+    // withRestAfter //
+    //---------------//
+    /**
+     * Three chords with a rest of their duration in between, before another such rest: they could
+     * make a sextuplet, as the sixteenths and rests that alternate between two voices in Liszt's
+     * second Ballade (bar 207).
+     *
+     * @param group  the chords of a beam group and the rests in between
+     * @param chords the standard chords of the measure
+     * @return the group and the rest, or null
+     */
+    private static List<AbstractChordInter> withRestAfter (List<AbstractChordInter> group,
+                                                           Set<AbstractChordInter> chords)
+    {
+        final List<AbstractChordInter> sorted = new ArrayList<>(group);
+        Collections.sort(sorted, Inters.byCenterAbscissa);
+
+        for (int i = 0; i < sorted.size(); i++) {
+            if (sorted.get(i).isRest() != ((i % 2) == 1)) {
+                return null;
+            }
+        }
+
+        final AbstractChordInter last = sorted.get(sorted.size() - 1);
+        final int interline = last.getSig().getSystem().getSheet().getInterline();
+        final int x = last.getCenter().x + (interline / 2);
+        AbstractChordInter after = null;
+
+        for (AbstractChordInter chord : chords) {
+            if (chord.isRest() && (chord.getTopStaff() == last.getTopStaff()) && !group.contains(
+                    chord) && (chord.getCenter().x > x) && ((after == null) || (chord
+                            .getCenter().x < after.getCenter().x))) {
+                after = chord;
+            }
+        }
+
+        // No other chord of this staff comes before this rest
+        final Rational d = last.getDurationSansTuplet();
+
+        if ((after == null) || (d == null) || !d.equals(after.getDurationSansTuplet())) {
+            return null;
+        }
+
+        final int maxX = after.getCenter().x - (interline / 2);
+
+        for (AbstractChordInter chord : chords) {
+            if ((chord.getTopStaff() == last.getTopStaff()) && (chord.getCenter().x > x) && (chord
+                    .getCenter().x < maxX)) {
+                return null;
+            }
+        }
+
+        sorted.add(after);
+
+        return sorted;
+    }
+
     //----------------//
     // withRestBefore //
     //----------------//
@@ -1968,7 +2031,10 @@ public class StackRhythm
 
         final AbstractChordInter first = sorted.get(0);
         final Rational d = first.getDurationSansTuplet();
-        final int x = first.getCenter().x;
+
+        // A rest right above or below the first chord belongs to another voice
+        final int x = first.getCenter().x - (first.getSig().getSystem().getSheet()
+                .getInterline() / 2);
         AbstractChordInter before = null;
 
         // The closest chord before the group in its staff
