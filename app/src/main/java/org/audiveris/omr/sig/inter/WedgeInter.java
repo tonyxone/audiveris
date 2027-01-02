@@ -58,7 +58,10 @@ import java.awt.geom.Point2D;
 import java.awt.geom.Rectangle2D;
 import java.util.ArrayList;
 import java.util.Collection;
+import java.util.Comparator;
 import java.util.List;
+import java.util.Map;
+import java.util.Set;
 import java.util.TreeMap;
 
 import javax.xml.bind.annotation.XmlAccessType;
@@ -313,6 +316,32 @@ public class WedgeInter
         return null;
     }
 
+    //----------------//
+    // isEndingBeyond //
+    //----------------//
+    /**
+     * Tell whether this wedge ends with its right chord, rather than at its start.
+     *
+     * @return true if the wedge starts on the same chord or goes on far after it
+     */
+    public boolean isEndingBeyond ()
+    {
+        final AbstractChordInter right = getChord(RIGHT);
+
+        if (right == null) {
+            return false;
+        }
+
+        if (right == getChord(LEFT)) {
+            return true;
+        }
+
+        final Rectangle box = right.getBounds();
+        final double maxGap = sig.getSystem().getSheet().getScale().toPixels(constants.maxXGap);
+
+        return (l1.getX2() - (box.x + box.width)) > maxGap;
+    }
+
     //-----------------//
     //getChordRelation //
     //-----------------//
@@ -432,6 +461,8 @@ public class WedgeInter
             }
         }
 
+        linkLooseEnds(system, map);
+
         // Collect the links
         final List<Link> links = new ArrayList<>();
 
@@ -444,6 +475,135 @@ public class WedgeInter
         }
 
         return links;
+    }
+
+    //---------------//
+    // linkLooseEnds //
+    //---------------//
+    /**
+     * Link each end of the wedge that has no chord nearby to a chord further away.
+     * <p>
+     * Many wedges go on until the next bar line, far after the last chord of the measure, as in
+     * Satie's first Gymnopedie. They were exported with a start and no stop.
+     * <p>
+     * A right end goes to the last chord before it, a left end to the closest chord.
+     *
+     * @param system the containing system
+     * @param map    the links found so far, to be completed
+     */
+    private void linkLooseEnds (SystemInfo system,
+                                Map<HorizontalSide, Link> map)
+    {
+        if ((map.get(LEFT) != null) && (map.get(RIGHT) != null)) {
+            return;
+        }
+
+        final boolean above = (staff == null) //
+                || (staff.getMidLine().yAt(getCenter2D().getX()) <= getCenter().y);
+
+        for (VerticalSide vSide : above ? new VerticalSide[] { TOP, BOTTOM }
+                : new VerticalSide[] { BOTTOM, TOP }) {
+            final AbstractChordInter right = (map.get(RIGHT) != null) //
+                    ? (AbstractChordInter) map.get(RIGHT).partner
+                    : lastChordBefore(system, vSide);
+
+            if (right == null) {
+                continue;
+            }
+
+            AbstractChordInter left = (map.get(LEFT) != null) //
+                    ? (AbstractChordInter) map.get(LEFT).partner
+                    : closestToStart(system, vSide);
+
+            if ((left == null) || ((map.get(LEFT) == null) && (left.getCenter().x > right
+                    .getCenter().x))) {
+                left = right; // A wedge within the time of a single chord
+            }
+
+            map.putIfAbsent(LEFT, new Link(left, new ChordWedgeRelation(LEFT), false));
+            map.putIfAbsent(RIGHT, new Link(right, new ChordWedgeRelation(RIGHT), false));
+
+            return;
+        }
+    }
+
+    //-----------------//
+    // lastChordBefore //
+    //-----------------//
+    /**
+     * Report the last chord that starts before the right end of this wedge.
+     */
+    private AbstractChordInter lastChordBefore (SystemInfo system,
+                                                VerticalSide vSide)
+    {
+        final Point2D end = (vSide == TOP) ? l1.getP2() : l2.getP2();
+        final MeasureStack stack = stackAround(system, end, RIGHT);
+
+        if (stack == null) {
+            return null;
+        }
+
+        return chordsOf(stack, end, vSide).stream() //
+                .filter(chord -> chord.getCenter().x <= end.getX()) //
+                .max(Comparator.comparingInt(chord -> chord.getCenter().x)).orElse(null);
+    }
+
+    //----------------//
+    // closestToStart //
+    //----------------//
+    /**
+     * Report the chord closest to the left end of this wedge.
+     */
+    private AbstractChordInter closestToStart (SystemInfo system,
+                                               VerticalSide vSide)
+    {
+        final Point2D end = (vSide == TOP) ? l1.getP1() : l2.getP1();
+        final MeasureStack stack = stackAround(system, end, LEFT);
+
+        if (stack == null) {
+            return null;
+        }
+
+        return chordsOf(stack, end, vSide).stream() //
+                .min(
+                        Comparator.comparingDouble(
+                                chord -> Math.abs(chord.getCenter().x - end.getX()))).orElse(null);
+    }
+
+    //----------//
+    // chordsOf //
+    //----------//
+    private static Set<AbstractChordInter> chordsOf (MeasureStack stack,
+                                                     Point2D point,
+                                                     VerticalSide vSide)
+    {
+        return (vSide == TOP) ? stack.getStandardChordsAbove(point, null)
+                : stack.getStandardChordsBelow(point, null);
+    }
+
+    //-------------//
+    // stackAround //
+    //-------------//
+    /**
+     * Report the measure stack at one end of this wedge, perhaps a bit beyond the system limit.
+     */
+    private MeasureStack stackAround (SystemInfo system,
+                                      Point2D end,
+                                      HorizontalSide hSide)
+    {
+        final MeasureStack stack = system.getStackAt(end);
+
+        if (stack != null) {
+            return stack;
+        }
+
+        final double xMargin = system.getSheet().getScale().toPixels(
+                constants.stackAbscissaMargin);
+
+        return system.getStackAt(
+                new Point2D.Double(
+                        end.getX() + ((hSide == LEFT) ? xMargin : -xMargin),
+                        end.getY()));
     }
 
     //---------------//
