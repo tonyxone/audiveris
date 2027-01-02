@@ -323,7 +323,10 @@ public class PartwiseBuilder
     private final Map<OctaveShiftInter, Integer> octaveShiftNumbers = new LinkedHashMap<>();
 
     /** Map of Slur numbers, reset for every LogicalPart. */
-    private final Map<SlurInter, Integer> slurNumbers = new LinkedHashMap<>();
+    private Map<SlurInter, Integer> slurNumbers = new LinkedHashMap<>();
+
+    /** The slur numbers of each logical part, to keep the slurs that go over a page turn. */
+    private final Map<LogicalPart, Map<SlurInter, Integer>> partSlurNumbers = new LinkedHashMap<>();
 
     /** Map of Tuplet numbers, reset for every Measure. */
     private final Map<TupletInter, Integer> tupletNumbers = new LinkedHashMap<>();
@@ -2229,8 +2232,11 @@ public class PartwiseBuilder
         logger.debug("Populating {}", logicalPart);
         isFirst.system = true;
 
-        // Reset numbers
-        slurNumbers.clear();
+        // Reset numbers, except those of the slurs continued from the previous page
+        slurNumbers = partSlurNumbers.computeIfAbsent(logicalPart, p -> new LinkedHashMap<>());
+        slurNumbers.keySet().removeIf(
+                slur -> (slur.getSig() == null) //
+                        || (slur.getSig().getSystem().getPage() != current.page));
 
         // Process all systems in page
         for (SystemInfo system : current.page.getSystems()) {
