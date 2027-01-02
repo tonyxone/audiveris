@@ -182,6 +182,9 @@ public class SigReducer
     /** The related SIG. */
     private final SIGraph sig;
 
+    /** Stems with no head left that got linked again to a drawn head, once each. */
+    private final Set<Inter> relinkedStems = new LinkedHashSet<>();
+
     /** Should we purge weak inter instances?. */
     private final boolean purgeWeaks;
 
@@ -1365,6 +1368,9 @@ public class SigReducer
      * A head shared by two voices may be read twice, a pixel apart, each time with one of its two
      * stems. Only one is kept in the end, and the stem of the other one was lost with its flag
      * (Liszt's Campanella, pages 3 and 4).
+     * <p>
+     * This is done only once for a given stem: the link may be found wrong by another check, and
+     * the two would undo each other for ever (Debussy's Danseuses de Delphes, first page).
      *
      * @param stem the stem with no head
      * @return true if linked
@@ -1391,6 +1397,10 @@ public class SigReducer
                                 VerticalSide toTail,
                                 boolean shared)
     {
+        if (relinkedStems.contains(stem)) {
+            return false;
+        }
+
         final Line2D median = stem.getMedian();
         final double yHead = (toTail == VerticalSide.TOP) ? median.getY2() : median.getY1();
         final HorizontalSide side = (toTail == VerticalSide.TOP) ? RIGHT : LEFT;
@@ -1446,6 +1456,7 @@ public class SigReducer
 
         bestRel.setConsistency(bestHead, stem);
         sig.addEdge(bestHead, stem, bestRel);
+        relinkedStems.add(stem);
 
         return true;
     }
