@@ -174,6 +174,7 @@ import org.audiveris.proxymusic.Notehead;
 import org.audiveris.proxymusic.NoteheadValue;
 import org.audiveris.proxymusic.ObjectFactory;
 import org.audiveris.proxymusic.OctaveShift;
+import org.audiveris.proxymusic.Offset;
 import org.audiveris.proxymusic.Ornaments;
 import org.audiveris.proxymusic.OverUnder;
 import org.audiveris.proxymusic.PageLayout;
@@ -246,6 +247,7 @@ import java.math.BigDecimal;
 import java.math.BigInteger;
 import java.util.ArrayList;
 import java.util.Collections;
+import java.util.Comparator;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
@@ -295,6 +297,9 @@ public class PartwiseBuilder
 
     /** Maximum level number. */
     private static final int MAX_LEVEL_NUMBER = 16;
+
+    /** Maximum number to tell apart the wedges that overlap. */
+    private static final int MAX_WEDGE_NUMBER = 16;
 
     //~ Instance fields ----------------------------------------------------------------------------
 
@@ -2223,6 +2228,7 @@ public class PartwiseBuilder
 
         current.logicalPart = logicalPart;
         current.pmPart = pmPart;
+        current.openWedges.clear();
         current.keys.clear();
 
         // Delegate to children the filling of measures
@@ -2575,7 +2581,7 @@ public class PartwiseBuilder
             clefIters.push(null, null);
 
             // Wedges that occur after time slots, if any
-            wedgeIters.push(null);
+            wedgeIters.flush(timeCounter);
 
             // Right Barline
             if (!measure.isDummy()) {
@@ -3782,9 +3788,18 @@ public class PartwiseBuilder
     //--------------//
     // processWedge //
     //--------------//
+    /**
+     * Export the start or the stop of a wedge.
+     *
+     * @param wedge         the wedge
+     * @param side          LEFT for the start, RIGHT for the stop
+     * @param referenceNote a note of the related chord
+     * @param delta         time from the current position to the wedge event
+     */
     private void processWedge (WedgeInter wedge,
                                HorizontalSide side,
-                               AbstractNoteInter referenceNote)
+                               AbstractNoteInter referenceNote,
+                               Rational delta)
     {
         try {
             logger.debug("Visiting {}", wedge);
@@ -3792,6 +3807,16 @@ public class PartwiseBuilder
             Direction direction = factory.createDirection();
             DirectionType directionType = factory.createDirectionType();
             Wedge pmWedge = factory.createWedge();
+
+            // Number, to tell apart the wedges that overlap
+            final Integer number = (side == LEFT) ? openWedge(wedge)
+                    : current.openWedges.remove(wedge);
+
+            if (number == null) {
+                return; // A stop with no start
+            }
+
+            pmWedge.setNumber(number);
 
             // Spread
             pmWedge.setSpread(toTenths(wedge.getSpread(side)));
@@ -3838,10 +3863,40 @@ public class PartwiseBuilder
             // Everything is OK
             directionType.setWedge(pmWedge);
             direction.getDirectionType().add(directionType);
+
+            if (!delta.equals(Rational.ZERO)) {
+                final Offset offset = factory.createOffset();
+                offset.setValue(new BigDecimal(current.page.simpleDurationOf(delta)));
+                offset.setSound(YesNo.YES);
+                direction.setOffset(offset);
+            }
+
             current.pmMeasure.getNoteOrBackupOrForward().add(direction);
         } catch (Exception ex) {
             logger.warn("Error visiting {} in {}", wedge, current.page, ex);
         }
+    }
+
+    //-----------//
+    // openWedge //
+    //-----------//
+    /**
+     * Register a wedge as started.
+     *
+     * @param wedge the wedge to start
+     * @return the lowest number not used by the other wedges under way, or null if all are used
+     */
+    private Integer openWedge (WedgeInter wedge)
+    {
+        for (int number = 1; number <= MAX_WEDGE_NUMBER; number++) {
+            if (!current.openWedges.containsValue(number)) {
+                current.openWedges.put(wedge, number);
+
+                return number;
+            }
+        }
+
+        return null;
     }
 
     //-------------//
@@ -4145,43 +4200,83 @@ public class PartwiseBuilder
             final SIGraph sig = measure.getStack().getSystem().getSig();
 
             for (Inter inter : sig.inters(WedgeInter.class)) {
-                WedgeInter wedge = (WedgeInter) inter;
+                final WedgeInter wedge = (WedgeInter) inter;
+                final AbstractChordInter left = wedge.getChord(LEFT);
+                final AbstractChordInter right = wedge.getChord(RIGHT);
 
-                for (HorizontalSide side : HorizontalSide.values()) {
-                    AbstractChordInter chord = wedge.getChord(side);
+                if ((left == null) || (right == null)) {
+                    continue; // MusicXML needs both a start and a stop
+                }
 
-                    if ((chord != null) && (chord.getMeasure() == measure)) {
-                        final Rational timeOffset = chord.getTimeOffset();
+                if ((left.getMeasure() != measure) && (right.getMeasure() != measure)) {
+                    continue;
+                }
 
-                        if (timeOffset == null) {
-                            // Chord not placed in time: drop the wedge, not the whole measure
-                            logger.info("{} skipped, {} has no time offset", wedge, chord);
-                            continue;
-                        }
+                if ((left.getTimeOffset() == null) || (right.getTimeOffset() == null)) {
+                    // Chord not placed in time: drop the wedge, not the whole measure
+                    logger.info("{} skipped, a chord has no time offset", wedge);
+                    continue;
+                }
 
-                        // We take the first note of the chord as reference
-                        AbstractNoteInter refNote = (AbstractNoteInter) chord.getNotes().get(0);
-                        events.add(new TimedWedge(wedge, side, refNote, timeOffset));
-                    }
+                // We take the first note of the chord as reference
+                if (left.getMeasure() == measure) {
+                    events.add(
+                            new TimedWedge(
+                                    wedge,
+                                    LEFT,
+                                    (AbstractNoteInter) left.getNotes().get(0),
+                                    left.getTimeOffset()));
+                }
+
+                if (right.getMeasure() == measure) {
+                    events.add(
+                            new TimedWedge(
+                                    wedge,
+                                    RIGHT,
+                                    (AbstractNoteInter) right.getNotes().get(0),
+                                    getStopTime(wedge, left, right)));
                 }
             }
 
-            // Sort by time offset, and for same offset, ensure START (LEFT) comes before STOP (RIGHT)
+            // Sort by time offset, and for same offset, a wedge stops before the next one starts
             Collections.sort(
                     events,
-                    (w1,
-                     w2) -> {
-                        int cmp = w1.timeOffset.compareTo(w2.timeOffset);
-                        if (cmp != 0) {
-                            return cmp;
-                        }
-                        if (w1.side == w2.side) {
-                            return 0;
-                        }
-                        return (w1.side == LEFT) ? -1 : 1;
-                    });
+                    Comparator.comparing((TimedWedge event) -> event.timeOffset).thenComparing(
+                            event -> event.side == LEFT));
 
             it = events.listIterator();
+        }
+
+        /**
+         * Report when a wedge stops in the measure of its right chord.
+         * <p>
+         * This is the start of the chord, or its end for a wedge that goes on far after the chord,
+         * or that would have no duration.
+         */
+        private Rational getStopTime (WedgeInter wedge,
+                                      AbstractChordInter left,
+                                      AbstractChordInter right)
+        {
+            final Rational start = right.getTimeOffset();
+            final boolean empty = (left.getMeasure() == right.getMeasure()) && (start.compareTo(
+                    left.getTimeOffset()) <= 0);
+
+            if (!empty && !wedge.isEndingBeyond()) {
+                return start;
+            }
+
+            final MeasureStack stack = right.getMeasure().getStack();
+            final Rational duration = (stack.getActualDuration() != null) //
+                    ? stack.getActualDuration()
+                    : stack.getExpectedDuration();
+            final Rational end = (right.getEndTime() != null) ? right.getEndTime() : duration;
+
+            if (end == null) {
+                return start;
+            }
+
+            return ((duration != null) && (end.compareTo(duration) > 0) && (duration.compareTo(
+                    start) > 0)) ? duration : end;
         }
 
         /**
@@ -4192,24 +4287,39 @@ public class PartwiseBuilder
          */
         public void push (Rational timeOffset)
         {
-            if (timeOffset != null) {
-                while (it.hasNext()) {
-                    TimedWedge event = it.next();
+            while (it.hasNext()) {
+                final TimedWedge event = it.next();
 
-                    if (event.timeOffset.compareTo(timeOffset) <= 0) {
-                        processWedge(event.wedge, event.side, event.referenceNote);
-                    } else {
-                        it.previous();
-                        break;
-                    }
+                if (event.timeOffset.compareTo(timeOffset) > 0) {
+                    it.previous();
+
+                    break;
                 }
-            } else {
-                // Flush all remaining events
-                while (it.hasNext()) {
-                    TimedWedge event = it.next();
-                    processWedge(event.wedge, event.side, event.referenceNote);
-                }
+
+                process(event, timeOffset);
             }
+        }
+
+        /**
+         * Push all the remaining events.
+         *
+         * @param timeOffset the time offset of the current position, at the end of the last voice
+         */
+        public void flush (Rational timeOffset)
+        {
+            while (it.hasNext()) {
+                process(it.next(), timeOffset);
+            }
+        }
+
+        private void process (TimedWedge event,
+                              Rational position)
+        {
+            processWedge(
+                    event.wedge,
+                    event.side,
+                    event.referenceNote,
+                    event.timeOffset.minus(position));
         }
     }
 
@@ -4282,6 +4392,9 @@ public class PartwiseBuilder
 
         // Page dependent
         Page page;
+
+        /** The wedges started and not yet stopped, with their numbers. */
+        final Map<WedgeInter, Integer> openWedges = new LinkedHashMap<>();
 
         int pageMeasureIdOffset;
 
