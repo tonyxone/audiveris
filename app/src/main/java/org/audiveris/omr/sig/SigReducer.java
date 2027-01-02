@@ -35,6 +35,7 @@ import org.audiveris.omr.sheet.Staff;
 import org.audiveris.omr.sheet.SystemInfo;
 import org.audiveris.omr.sheet.rhythm.Measure;
 import org.audiveris.omr.sheet.stem.BeamLinker;
+import org.audiveris.omr.sheet.vector.VectorBeams;
 import org.audiveris.omr.sheet.vector.VectorSymbols;
 import org.audiveris.omr.sheet.vector.VectorChecker;
 import org.audiveris.omr.sig.inter.AbstractBeamInter;
@@ -789,6 +790,12 @@ public class SigReducer
 
         for (Inter inter : beams) {
             final BeamInter beam = (BeamInter) inter;
+            VectorBeams.unlinkCrossingStems(beam);
+
+            if ((beam.getStemOn(BeamPortion.LEFT) == null) || (beam.getStemOn(
+                    BeamPortion.RIGHT) == null)) {
+                VectorBeams.linkStems(beam, false);
+            }
 
             if (((beam.getStemOn(BeamPortion.LEFT) != null) || (beam.getStemOn(BeamPortion.RIGHT)
                     != null)) && beam.canLackOneEndStem()) {
@@ -801,6 +808,7 @@ public class SigReducer
                         logger.info("VIP deleting {} lacking stem on {}", beam, portion);
                     }
 
+                    replaceByDrawnHook(beam);
                     beam.remove();
                     modifs++;
 
@@ -810,6 +818,54 @@ public class SigReducer
         }
 
         return modifs;
+    }
+
+    //--------------------//
+    // replaceByDrawnHook //
+    //--------------------//
+    /**
+     * Add a hook in place of a short beam which has a stem on one end only, if the PDF draws it so.
+     * <p>
+     * A bit of ink at the other end may have been taken for a stem, and the hook for a beam: the
+     * sixteenth then lost it (Debussy's Danseuses de Delphes, bar 8).
+     *
+     * @param beam the beam about to be removed
+     */
+    private void replaceByDrawnHook (BeamInter beam)
+    {
+        final double maxWidth = scale.toPixelsDouble(constants.maxDrawnHookWidth);
+        final Line2D median = beam.getMedian();
+
+        if ((median == null) || !VectorBeams.isDrawnHook(beam, maxWidth)) {
+            return;
+        }
+
+        // The end of a longer beam is no hook
+        final double x = (median.getX1() + median.getX2()) / 2;
+        final double y = (median.getY1() + median.getY2()) / 2;
+
+        for (Inter inter : sig.inters(AbstractBeamInter.class)) {
+            final Line2D other = ((AbstractBeamInter) inter).getMedian();
+
+            if ((inter != beam) && (other != null) && (other.getX1() <= x) && (other.getX2() >= x)
+                    && (Math.abs(LineUtil.yAtX(other, x) - y) <= (beam.getHeight() / 2))) {
+                return;
+            }
+        }
+
+        final BeamHookInter hook = new BeamHookInter(
+                new AbstractBeamInter.Impacts(1, 1, 1, 1, 1, 1),
+                median,
+                beam.getHeight());
+        hook.setStaff(beam.getStaff());
+        sig.addVertex(hook);
+
+        if (beam.getGroup() != null) {
+            beam.getGroup().addMember(hook);
+        }
+
+        VectorBeams.linkStems(hook, false);
+        logger.debug("{} replaced by drawn {}", beam, hook);
     }
 
     //-------------------//
@@ -985,6 +1041,13 @@ public class SigReducer
         final List<Inter> inters = sig.inters(BeamHookInter.class);
 
         for (Inter inter : inters) {
+            final BeamHookInter hook = (BeamHookInter) inter;
+
+            if ((hook.getStemOn(BeamPortion.LEFT) == null) && (hook.getStemOn(
+                    BeamPortion.RIGHT) == null)) {
+                VectorBeams.linkStems(hook, false);
+            }
+
             BeamPortion sidePortion = null;
 
             for (Relation rel : sig.getRelations(inter, BeamStemRelation.class)) {
@@ -3230,6 +3293,10 @@ public class SigReducer
     private static class Constants
             extends ConstantSet
     {
+        private final Scale.Fraction maxDrawnHookWidth = new Scale.Fraction(
+                2.0,
+                "Maximum width of a hook drawn by the PDF");
+
         private final Constant.Ratio maxAlterPieceHeadGrade = new Constant.Ratio(
                 0.4,
                 "Maximum own grade of a hollow head read on the strokes of an accidental");
