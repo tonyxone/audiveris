@@ -751,7 +751,7 @@ public class SymbolsBuilder
             final Rectangle box = glyph.getBounds();
             final double area = box.getWidth() * box.getHeight();
 
-            removeFlagPieces(box);
+            removeFlagPieces(box, entry.getValue());
 
             if (system.getSig().inters(FlagInter.class).stream().anyMatch(f -> {
                 final Rectangle common = f.getBounds().intersection(box);
@@ -812,15 +812,18 @@ public class SymbolsBuilder
     // removeFlagPieces //
     //------------------//
     /**
-     * Among the flags of one stem read within a flag the PDF draws, keep only the largest.
+     * Among the flags of one stem read within a flag the PDF draws, keep only one: of the shape
+     * drawn if possible, then the largest.
      * <p>
      * A tie that starts at a flagged note crosses its flag, and the classifier proposes the whole
      * flag and a piece of it. With two flags the eighth was a sixteenth, too short for its triplet,
      * whose sign was then dropped (Jonny May's Happy Birthday, bar 81).
      *
-     * @param box the bounds of the drawn flag
+     * @param box   the bounds of the drawn flag
+     * @param shape the shape of the drawn flag
      */
-    private void removeFlagPieces (Rectangle box)
+    private void removeFlagPieces (Rectangle box,
+                                   Shape shape)
     {
         final Map<Inter, Double> areas = new LinkedHashMap<>();
 
@@ -832,7 +835,9 @@ public class SymbolsBuilder
                 final double area = common.getWidth() * common.getHeight();
 
                 if (area >= (0.9 * bounds.width * bounds.height)) {
-                    areas.put(flag, area);
+                    // No area reaches the one of the whole box
+                    areas.put(flag, (flag.getShape() == shape) ? (area + (box.width * box.height))
+                            : area);
                 }
             }
         }
