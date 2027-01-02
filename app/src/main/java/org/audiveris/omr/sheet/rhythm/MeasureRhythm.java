@@ -1267,11 +1267,21 @@ public class MeasureRhythm
      * A run of chords that enters while a chord of the same staff is held and ends with it,
      * no rest showing the time before the run.
      *
-     * @param holder the held chord
-     * @param run    the chords of the run
+     * @param holder   the held chord
+     * @param run      the chords of the run
+     * @param delay    the time between the starts of the held chord and of the run, or null for a
+     *                 run that ends with the held chord
+     * @param previous a chord whose voice goes on with the run, or null for a new voice
      */
-    static record LateEntry(AbstractChordInter holder, List<AbstractChordInter> run)
+    static record LateEntry(AbstractChordInter holder, List<AbstractChordInter> run, Rational delay,
+                            AbstractChordInter previous)
     {
+        LateEntry (AbstractChordInter holder,
+                   List<AbstractChordInter> run)
+        {
+            this(holder, run, null, null);
+        }
+
         /**
          * Report when the run starts.
          *
@@ -1279,6 +1289,12 @@ public class MeasureRhythm
          */
         Rational start ()
         {
+            if (delay != null) {
+                final Rational held = holder.getTimeOffset();
+
+                return (held != null) ? held.plus(delay) : null;
+            }
+
             Rational time = holder.getEndTime();
 
             for (AbstractChordInter chord : run) {
@@ -2215,7 +2231,15 @@ public class MeasureRhythm
                 final Rational start = entry.start();
 
                 if (start != null) {
-                    measure.addVoice(new Voice(ch, measure));
+                    final Voice voice = (entry.previous() != null) ? entry.previous().getVoice()
+                            : null;
+
+                    if (voice != null) {
+                        ch.setVoice(voice);
+                    } else {
+                        measure.addVoice(new Voice(ch, measure));
+                    }
+
                     ch.setAndPushTime(start);
                 }
             }

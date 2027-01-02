@@ -402,6 +402,7 @@ public class StackRhythm
             ok = retryInterleaved(ok);
             ok = retrySideColumns(ok);
             ok = retryLateEntries(ok);
+            ok = retryHiddenRests(ok);
 
             if (!ok) {
                 logger.info("{}{} no correct rhythm", stack.getSystem().getLogPrefix(), stack);
@@ -1122,6 +1123,156 @@ public class StackRhythm
         return failed.isEmpty() ? result : doProcess();
     }
 
+    //------------------//
+    // retryHiddenRests //
+    //------------------//
+    /**
+     * Read again the measures still too long with their groups of five notes as tuplets, kept so
+     * only where the measure then fits.
+     * <p>
+     * In Debussy's Prelude "Le vent dans la plaine", each beat is a sextuplet whose first note is
+     * a rest, or belongs to the other hand, and the rest is not printed: the five notes start one
+     * note after the beat. The groups set on their beat are quintuplets. The chords of the other
+     * voices set side by side are taken as sounding at once.
+     *
+     * @param ok the current status
+     * @return the new status
+     */
+    private boolean retryHiddenRests (boolean ok)
+    {
+        final Rational expected = stack.getExpectedDuration();
+        final TimeRational current = currentTime();
+
+        if ((expected == null) || stack.isImplicit() || (current == null) || isCompound(current)) {
+            return ok;
+        }
+
+        final Rational beat = new Rational(1, current.den);
+        final Map<Measure, List<List<AbstractChordInter>>> tried = new LinkedHashMap<>();
+        final Map<Measure, List<Relation>> links = new LinkedHashMap<>();
+        final Map<Measure, List<List<AbstractChordInter>>> before = new LinkedHashMap<>();
+
+        for (Measure measure : stack.getMeasures()) {
+            if (fits(measure, expected) || !isLong(measure, expected) || lateEntries.containsKey(
+                    measure) || noImplicit.contains(measure)) {
+                continue;
+            }
+
+            final List<List<AbstractChordInter>> groups = new ArrayList<>();
+
+            for (List<AbstractChordInter> group : plainGroups(measure)) {
+                if ((group.size() >= 5) && group.get(0).getDurationSansTuplet().times(4).equals(
+                        beat)) {
+                    groups.add(group);
+                }
+            }
+
+            if (groups.stream().noneMatch(group -> group.size() == 5)) {
+                continue;
+            }
+
+            groups.sort(Comparator.comparingInt(group -> group.get(0).getCenter().x));
+
+            final Map<AbstractChordInter, LateEntry> entries = new LinkedHashMap<>();
+            AbstractChordInter previous = null;
+
+            for (List<AbstractChordInter> group : groups) {
+                final AbstractChordInter holder = (group.size() == 5) ? chordOnBeat(measure, group, groups)
+                        : null;
+
+                if (holder != null) {
+                    final Rational delay = group.get(0).getDurationSansTuplet().times(
+                            new Rational(2, 3));
+                    entries.put(group.get(0), new LateEntry(holder, group, delay, previous));
+                    forcedFactors.put(group, new DurationFactor(4, 6));
+                }
+
+                previous = group.get(group.size() - 1);
+            }
+
+            // A sextuplet may be kept in a measure that does not fit, see dropUnfitForced
+            before.put(measure, forced.put(measure, groups));
+            lateEntries.put(measure, entries);
+            tried.put(measure, groups);
+            links.put(measure, linkSideBySide(measure));
+        }
+
+        if (tried.isEmpty()) {
+            return ok;
+        }
+
+        final boolean result = doProcess();
+        boolean dropped = false;
+
+        for (Map.Entry<Measure, List<List<AbstractChordInter>>> entry : tried.entrySet()) {
+            final Measure measure = entry.getKey();
+
+            if (fits(measure, expected) && isSequential(measure) && (disorder(measure) < 2)) {
+                logger.info("{} off its time, read with groups of five notes", measure);
+            } else {
+                logger.debug(
+                        "{} groups of five {} not kept, fits:{} sequential:{} disorder:{}",
+                        measure,
+                        lateEntries.get(measure).values(),
+                        fits(measure, expected),
+                        isSequential(measure),
+                        disorder(measure));
+                forced.remove(measure);
+
+                if (before.get(measure) != null) {
+                    forced.put(measure, before.get(measure));
+                }
+
+                lateEntries.remove(measure);
+                entry.getValue().forEach(forcedFactors::remove);
+                links.get(measure).forEach(stack.getSystem().getSig()::removeEdge);
+                dropped = true;
+            }
+        }
+
+        return dropped ? doProcess() : result;
+    }
+
+    /**
+     * Report the chord that starts the beat one note before a group of notes, if any.
+     *
+     * @param measure the measure at hand
+     * @param group   the group of notes, from left to right
+     * @param groups  all the groups of the measure, whose notes start no beat but their own
+     * @return the chord, or null if the group starts on the beat
+     */
+    private static AbstractChordInter chordOnBeat (Measure measure,
+                                                   List<AbstractChordInter> group,
+                                                   List<List<AbstractChordInter>> groups)
+    {
+        final int x = group.get(0).getCenter().x;
+        final Rational unit = group.get(0).getDurationSansTuplet();
+        final double step = (group.get(group.size() - 1).getCenter().x - x) / (group.size() - 1.0);
+        AbstractChordInter best = null;
+
+        for (AbstractChordInter chord : measure.getStandardChords()) {
+            if (groups.stream().anyMatch(other -> other.contains(chord))) {
+                continue;
+            }
+
+            final double dx = (x - chord.getCenter().x) / step;
+
+            if (Math.abs(dx) < 0.6) {
+                return null;
+            }
+
+            final Rational duration = chord.getDurationSansTuplet();
+
+            if ((chord.getClass() == HeadChordInter.class) && (dx > 0) && (dx <= 1.5)
+                    && (duration != null) && (duration.compareTo(unit) > 0) && ((best == null)
+                            || (chord.getCenter().x > best.getCenter().x))) {
+                best = chord;
+            }
+        }
+
+        return best;
+    }
+
     /**
      * Look in a staff for the runs entering while a chord stemmed the other way is held.
      * <p>
@@ -1236,31 +1387,7 @@ public class StackRhythm
                 continue;
             }
 
-            final List<AbstractChordInter> chords = new ArrayList<>();
-
-            for (AbstractChordInter chord : measure.getStandardChords()) {
-                if ((chord.getClass() == HeadChordInter.class) && (chord.getStem() != null)
-                        && (chord.getStemDir() != 0)) {
-                    chords.add(chord);
-                }
-            }
-
-            Collections.sort(chords, Inters.byCenterAbscissa);
-
-            final List<Relation> added = new ArrayList<>();
-
-            for (int i = 0; i < chords.size(); i++) {
-                for (AbstractChordInter other : chords.subList(i + 1, chords.size())) {
-                    final AbstractChordInter chord = chords.get(i);
-
-                    if (sideBySide(chord, other) && sig.getAllEdges(chord, other).isEmpty()
-                            && sig.getAllEdges(other, chord).isEmpty()) {
-                        final Relation rel = new SameTimeRelation();
-                        sig.addEdge(chord, other, rel);
-                        added.add(rel);
-                    }
-                }
-            }
+            final List<Relation> added = linkSideBySide(measure);
 
             if (!added.isEmpty()) {
                 links.put(measure, added);
@@ -1290,6 +1417,44 @@ public class StackRhythm
         }
 
         return reverted ? doProcess() : result;
+    }
+
+    /**
+     * Link as sounding at once the chords of a measure whose heads stand side by side.
+     *
+     * @param measure the measure at hand
+     * @return the relations added, perhaps none
+     */
+    private List<Relation> linkSideBySide (Measure measure)
+    {
+        final SIGraph sig = stack.getSystem().getSig();
+        final List<AbstractChordInter> chords = new ArrayList<>();
+
+        for (AbstractChordInter chord : measure.getStandardChords()) {
+            if ((chord.getClass() == HeadChordInter.class) && (chord.getStem() != null)
+                    && (chord.getStemDir() != 0)) {
+                chords.add(chord);
+            }
+        }
+
+        Collections.sort(chords, Inters.byCenterAbscissa);
+
+        final List<Relation> added = new ArrayList<>();
+
+        for (int i = 0; i < chords.size(); i++) {
+            for (AbstractChordInter other : chords.subList(i + 1, chords.size())) {
+                final AbstractChordInter chord = chords.get(i);
+
+                if (sideBySide(chord, other) && sig.getAllEdges(chord, other).isEmpty()
+                        && sig.getAllEdges(other, chord).isEmpty()) {
+                    final Relation rel = new SameTimeRelation();
+                    sig.addEdge(chord, other, rel);
+                    added.add(rel);
+                }
+            }
+        }
+
+        return added;
     }
 
     /**
