@@ -101,6 +101,12 @@ public class VectorBeams
     /** Maximum distance from the end of a stem to the median of its beam, in beam heights. */
     private static final double MAX_END_GAP = 0.3;
 
+    /** Maximum abscissa distance between two pieces of a beam, in interlines. */
+    private static final double MAX_PIECE_GAP = 0.15;
+
+    /** Maximum ordinate distance between two pieces of a beam, in beam heights. */
+    private static final double MAX_PIECE_DY = 0.15;
+
     /** Maximum difference in slope between the beams of a group. */
     private static final double MAX_SLOPE_DIFF = 0.03;
 
@@ -412,6 +418,8 @@ public class VectorBeams
                 return beams;
             }
 
+            joinPieces();
+
             // Measured high in the range, since small notes can make most of a page
             final double usual = heights.stream().sorted().toList().get(
                     (heights.size() * 9) / 10);
@@ -438,6 +446,54 @@ public class VectorBeams
             }
 
             return beams;
+        }
+
+        /**
+         * Join the pieces of a beam drawn from stem to stem, one after the other on the same line,
+         * as in Beethoven's sonata op. 49 no. 2.
+         */
+        private void joinPieces ()
+        {
+            for (int i = 0; i < medians.size(); i++) {
+                int next;
+
+                while ((next = nextPiece(i)) >= 0) {
+                    final Line2D joined = new Line2D.Double(
+                            medians.get(i).getP1(),
+                            medians.get(next).getP2());
+                    medians.set(i, joined);
+                    medians.remove(next);
+                    heights.remove(next);
+
+                    if (next < i) {
+                        i--;
+                    }
+                }
+            }
+        }
+
+        /**
+         * Report the index of the piece that starts where the provided one ends, or -1.
+         */
+        private int nextPiece (int index)
+        {
+            final Line2D one = medians.get(index);
+            final double height = heights.get(index);
+
+            for (int i = 0; i < medians.size(); i++) {
+                final Line2D two = medians.get(i);
+
+                if ((i != index) && (Math.abs(two.getX1() - one.getX2()) <= (MAX_PIECE_GAP
+                        * interline)) && (Math.abs(two.getY1() - one.getY2()) <= (MAX_PIECE_DY
+                                * height)) && (Math.abs(LineUtil.getSlope(one) - LineUtil
+                                        .getSlope(two)) <= MAX_SLOPE_DIFF) && (Math.abs(
+                                                heights.get(i) - height) <= (MAX_PIECE_DY
+                                                        * height))) {
+                    return i;
+                }
+            }
+
+            return -1;
         }
 
         private boolean isAt (List<Line2D> lines,
