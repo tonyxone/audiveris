@@ -1312,7 +1312,8 @@ public class SigReducer
                 logger.info("VIP checkStem {}", stem);
             }
 
-            if (stem.getHeads().isEmpty() && !relinkFlaggedStem(stem)) {
+            if (stem.getHeads().isEmpty() && !relinkFlaggedStem(stem) && !relinkSharedStem(
+                    stem)) {
                 if (stem.isVip()) {
                     logger.info("VIP deleting stem lacking heads {}", stem);
                 }
@@ -1370,13 +1371,27 @@ public class SigReducer
      */
     private boolean relinkFlaggedStem (StemInter stem)
     {
+        final VerticalSide toTail = VectorChecker.drawnFlagSide(system, stem.getMedian());
+
+        return (toTail != null) && relinkStem(stem, toTail, false);
+    }
+
+    //------------//
+    // relinkStem //
+    //------------//
+    /**
+     * Try to link a stem to the drawn head at its end.
+     *
+     * @param stem   the stem
+     * @param toTail the vertical side of the stem tail
+     * @param shared true to accept only a head that already has a stem for another voice
+     * @return true if linked
+     */
+    private boolean relinkStem (StemInter stem,
+                                VerticalSide toTail,
+                                boolean shared)
+    {
         final Line2D median = stem.getMedian();
-        final VerticalSide toTail = VectorChecker.drawnFlagSide(system, median);
-
-        if (toTail == null) {
-            return false;
-        }
-
         final double yHead = (toTail == VerticalSide.TOP) ? median.getY2() : median.getY1();
         final HorizontalSide side = (toTail == VerticalSide.TOP) ? RIGHT : LEFT;
         final double maxDy = scale.toPixelsDouble(constants.maxFlaggedStemDy);
@@ -1389,6 +1404,7 @@ public class SigReducer
             if ((Math.abs(head.getCenter().y - yHead) > maxDy) //
                     || ShapeSet.StemLessHeads.contains(head.getShape()) //
                     || (sig.getRelation(head, stem, HeadStemRelation.class) != null) //
+                    || (shared && !sig.hasRelation(head, HeadStemRelation.class)) //
                     || !VectorChecker.isDrawn(head)) {
                 continue;
             }
@@ -1425,13 +1441,32 @@ public class SigReducer
         }
 
         if (stem.isVip()) {
-            logger.info("VIP {} with a drawn flag, linked again to {}", stem, bestHead);
+            logger.info("VIP {} linked again to {}", stem, bestHead);
         }
 
         bestRel.setConsistency(bestHead, stem);
         sig.addEdge(bestHead, stem, bestRel);
 
         return true;
+    }
+
+    //------------------//
+    // relinkSharedStem //
+    //------------------//
+    /**
+     * Try to link a stem which lost its heads to a drawn head that has only the stem of another
+     * voice, on its other side.
+     * <p>
+     * Of the two readings of such a head, the one kept may be linked to one stem only, and the
+     * note of the second voice was lost (Chopin's Ballade op. 23, page 1).
+     *
+     * @param stem the stem with no head
+     * @return true if linked
+     */
+    private boolean relinkSharedStem (StemInter stem)
+    {
+        return relinkStem(stem, VerticalSide.BOTTOM, true) //
+                || relinkStem(stem, VerticalSide.TOP, true);
     }
 
     //------------------//
