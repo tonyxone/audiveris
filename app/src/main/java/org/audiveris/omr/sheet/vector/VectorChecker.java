@@ -54,6 +54,7 @@ import org.audiveris.omr.sig.inter.RestInter;
 import org.audiveris.omr.sig.inter.SlurInter;
 import org.audiveris.omr.sig.relation.Exclusion;
 import org.audiveris.omr.sig.relation.NoExclusion;
+import org.audiveris.omr.sig.relation.Relation;
 import org.audiveris.omr.util.HorizontalSide;
 
 import org.slf4j.Logger;
@@ -1553,6 +1554,18 @@ public abstract class VectorChecker
 
             logger.debug("{} moved onto drawn head at {}", head, box);
             head.setBounds(box);
+        }
+
+        // Out of its place, a head may have conflicted with the next one of its chord
+        for (Inter head : moved) {
+            for (Relation rel : system.getSig().getExclusions(head)) {
+                final Inter other = system.getSig().getOppositeInter(head, rel);
+
+                if ((other instanceof HeadInter) && isDrawn(vectorSymbols, other, kindOf(other),
+                        margin) && (head.getCenter().distance(other.getCenter()) > (2 * margin))) {
+                    system.getSig().removeEdge(rel);
+                }
+            }
         }
     }
 
