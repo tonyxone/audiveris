@@ -288,6 +288,7 @@ public class VectorSymbols
         SONATA.put(0xCE, Kind.REST_QUARTER);
         SONATA.put(0xE4, Kind.REST_8TH);
         SONATA.put(0xC5, Kind.REST_16TH);
+        SONATA.put((int) '.', Kind.PLAIN_DOT);
     }
 
     //~ Enumerations -------------------------------------------------------------------------------
@@ -309,7 +310,8 @@ public class VectorSymbols
         ARTICULATION,
         DYNAMICS,
         PEDAL,
-        PARENTHESIS;
+        PARENTHESIS,
+        PLAIN_DOT;
     }
 
     /** The symbols we read. */
@@ -329,6 +331,8 @@ public class VectorSymbols
         DOUBLE_FLAT(Category.ACCIDENTAL),
         AUGMENTATION_DOT(Category.DOT),
         STACCATO(Category.DOT),
+        /** A dot of the Sonata layout, either an augmentation dot or a staccato. */
+        PLAIN_DOT(Category.PLAIN_DOT),
         REST_WHOLE(Category.REST),
         REST_HALF(Category.REST),
         REST_QUARTER(Category.REST),
