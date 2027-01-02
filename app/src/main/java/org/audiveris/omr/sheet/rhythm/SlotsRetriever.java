@@ -767,11 +767,58 @@ public class SlotsRetriever
                 final double dx = Math.abs(x1 - x2);
 
                 if (dx <= maxSlotDx) {
+                    // A chord explicitly linked to another one, farther, is where this one is
+                    final Double x1Linked = linkedXOffset(ch1, x2, maxSlotDx);
+                    final Double x2Linked = linkedXOffset(ch2, x1, maxSlotDx);
+
+                    if ((x1Linked != null) || (x2Linked != null)) {
+                        final boolean before = (x1Linked != null) ? (x1Linked < x2)
+                                : (x1 < x2Linked);
+                        setRel(ch1, ch2, before ? BEFORE : AFTER);
+                        setRel(ch2, ch1, before ? AFTER : BEFORE);
+
+                        continue;
+                    }
+
                     setRel(ch1, ch2, CLOSE);
                     setRel(ch2, ch1, CLOSE);
                 }
             }
         }
+    }
+
+    //---------------//
+    // linkedXOffset //
+    //---------------//
+    /**
+     * Report the abscissa of a chord explicitly linked as played with the provided one, if it is
+     * too far from a given abscissa.
+     *
+     * @param chord     the provided chord
+     * @param x         the abscissa offset to compare with
+     * @param maxSlotDx maximum abscissa distance within a slot
+     * @return the abscissa offset of the linked chord, or null if none or not far
+     */
+    private Double linkedXOffset (AbstractChordInter chord,
+                                  double x,
+                                  int maxSlotDx)
+    {
+        final MeasureStack stack = measure.getStack();
+        final SIGraph sig = stack.getSystem().getSig();
+
+        for (Relation same : sig.getRelations(chord, SameTimeRelation.class)) {
+            final Inter other = sig.getOppositeInter(chord, same);
+
+            if (((AbstractChordInter) other).getMeasure() == measure) {
+                final double xOther = stack.getXOffset(other.getCenter());
+
+                if (Math.abs(xOther - x) > maxSlotDx) {
+                    return xOther;
+                }
+            }
+        }
+
+        return null;
     }
 
     //----------------------//
