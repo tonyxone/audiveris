@@ -32,6 +32,7 @@ import org.audiveris.omr.sheet.SystemInfo;
 import org.audiveris.omr.sheet.SystemManager;
 import static org.audiveris.omr.sheet.curve.ArcShape.STAFF_ARC;
 import org.audiveris.omr.sheet.grid.LineInfo;
+import org.audiveris.omr.sheet.vector.VectorCurves;
 import org.audiveris.omr.sheet.vector.VectorSymbols;
 import org.audiveris.omr.sig.GradeImpacts;
 import org.audiveris.omr.sig.SIGraph;
@@ -240,6 +241,9 @@ public class SlursBuilder
 
             // On a scan, a weak and flat slur is a staff line piece, often run into a symbol
             purgeFlatSlurs();
+
+            // On a vector page, a slur that the PDF does not draw is a piece of some symbol
+            purgeUndrawnSlurs();
 
             logger.info("Slurs: {}", pageSlurs.size());
             logger.debug("Slur maxClumpSize: {}", maxClumpSize);
@@ -979,6 +983,56 @@ public class SlursBuilder
         }
     }
 
+    //-------------------//
+    // purgeUndrawnSlurs //
+    //-------------------//
+    /**
+     * On a vector page, remove the slurs that the PDF does not draw.
+     * <p>
+     * They are pieces of symbols that touch one another: a flag and the next rest or accidental,
+     * the lines around a letter. Such a "tie" holds separate notes together, as in the second
+     * theme of La Campanella, where the flags of the repeated 16ths run into the rests that
+     * follow, and a symbol whose piece is taken may be lost.
+     * <p>
+     * If not a single slur is found drawn and some are wide, the page likely draws its slurs in
+     * some other way, and they are all left.
+     */
+    private void purgeUndrawnSlurs ()
+    {
+        final VectorCurves curves = pageSlurs.isEmpty() ? null : VectorCurves.of(sheet);
+
+        if (curves == null) {
+            return;
+        }
+
+        final List<SlurInter> undrawn = new ArrayList<>();
+
+        for (SlurInter slur : pageSlurs) {
+            if (!curves.isDrawn(slur.getCurve())) {
+                undrawn.add(slur);
+            }
+        }
+
+        final int maxWidth = sheet.getScale().toPixels(constants.maxSymbolSlurWidth);
+
+        if ((undrawn.size() == pageSlurs.size()) && undrawn.stream().anyMatch(
+                slur -> slur.getBounds().width > maxWidth)) {
+            logger.debug("Slurs not checked, none is drawn as a curve");
+
+            return;
+        }
+
+        for (SlurInter slur : undrawn) {
+            if (slur.isVip()) {
+                logger.info("VIP {} is not drawn", slur);
+            }
+
+            logger.debug("{} is not drawn", slur);
+            pageSlurs.remove(slur);
+            slur.remove();
+        }
+    }
+
     //----------//
     // register //
     //----------//
@@ -1200,6 +1254,10 @@ public class SlursBuilder
         private final Scale.Fraction maxFlatSlurHeight = new Scale.Fraction(
                 0.5,
                 "Maximum height of a flat slur, purged on a scan when weak");
+
+        private final Scale.Fraction maxSymbolSlurWidth = new Scale.Fraction(
+                6.0,
+                "Maximum width of a false slur made of pieces of symbols");
 
         private final Scale.Fraction minFlatSlurWidth = new Scale.Fraction(
                 3.0,
