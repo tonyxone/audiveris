@@ -245,6 +245,49 @@ public class HeadChordInter
         return null;
     }
 
+    //-----------------//
+    // getColumnCenter //
+    //-----------------//
+    /**
+     * Report the center of the column this chord is set on.
+     * <p>
+     * In a chord with a second, one head is displaced to the other side of the stem: to the right
+     * of a stem up, to the left of a stem down. The chords of both hands, set on one column, can
+     * thus have their centers a whole head apart, while their other heads are aligned (Liszt's
+     * second Ballade, bar 208).
+     *
+     * @return the chord center, moved to the abscissa of the heads on the normal side of the stem
+     */
+    public Point getColumnCenter ()
+    {
+        final Point center = getCenter();
+        final StemInter stem = getStem();
+        final int dir = getStemDir();
+
+        if ((stem == null) || (dir == 0) || (getNotes().size() < 2)) {
+            return center;
+        }
+
+        final int xStem = stem.getCenter().x;
+        int count = 0;
+        int sum = 0;
+
+        for (Inter note : getNotes()) {
+            final int x = note.getCenter().x;
+
+            if ((dir < 0) ? (x < xStem) : (x > xStem)) {
+                sum += x;
+                count++;
+            }
+        }
+
+        if ((count == 0) || (count == getNotes().size())) {
+            return center;
+        }
+
+        return new Point((int) Math.rint((double) sum / count), center.y);
+    }
+
     //------------------//
     // getArticulations //
     //------------------//

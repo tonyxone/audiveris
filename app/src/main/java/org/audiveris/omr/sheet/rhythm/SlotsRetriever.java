@@ -56,6 +56,7 @@ import org.slf4j.LoggerFactory;
 
 import net.jcip.annotations.NotThreadSafe;
 
+import java.awt.Point;
 import java.awt.Rectangle;
 import java.util.ArrayList;
 import java.util.Arrays;
@@ -690,8 +691,8 @@ public class SlotsRetriever
 
         // The closest chords first, since a chord may be adjacent to two beamed chords in a row
         pairs.sort(
-                Comparator.comparingInt(
-                        pair -> Math.abs(pair[1].getCenter().x - pair[0].getCenter().x)));
+                Comparator.comparingDouble(
+                        pair -> Math.abs(xOffset(pair[1]) - xOffset(pair[0]))));
 
         for (AbstractChordInter[] pair : pairs) {
             final AbstractChordInter ch1 = pair[0];
@@ -793,11 +794,10 @@ public class SlotsRetriever
     private void inspectCloseChords (List<AbstractChordInter> stdChords)
     {
         final int maxSlotDx = useWideSlots ? params.maxSlotDxHigh : params.maxSlotDxLow;
-        final MeasureStack stack = measure.getStack();
 
         for (int i = 0; i < stdChords.size(); i++) {
             final AbstractChordInter ch1 = stdChords.get(i);
-            final double x1 = stack.getXOffset(ch1.getCenter());
+            final double x1 = xOffset(ch1);
 
             for (AbstractChordInter ch2 : stdChords.subList(i + 1, stdChords.size())) {
                 if (ch1.isVip() && ch2.isVip()) {
@@ -809,7 +809,7 @@ public class SlotsRetriever
                 }
 
                 // Check abscissa
-                final double x2 = stack.getXOffset(ch2.getCenter());
+                final double x2 = xOffset(ch2);
                 final double dx = Math.abs(x1 - x2);
 
                 if (dx <= maxSlotDx) {
@@ -831,11 +831,10 @@ public class SlotsRetriever
     private void inspectDistantChords (List<AbstractChordInter> stdChords)
     {
         final int maxSlotDx = useWideSlots ? params.maxSlotDxHigh : params.maxSlotDxLow;
-        final MeasureStack stack = measure.getStack();
 
         for (int i = 0; i < stdChords.size(); i++) {
             final AbstractChordInter ch1 = stdChords.get(i);
-            final double x1 = stack.getXOffset(ch1.getCenter());
+            final double x1 = xOffset(ch1);
 
             OtherLoop:
             for (AbstractChordInter ch2 : stdChords.subList(i + 1, stdChords.size())) {
@@ -852,7 +851,7 @@ public class SlotsRetriever
 
                 for (AbstractChordInter ch : equals) {
                     if (!areExplicitlySeparate(ch1, ch)) {
-                        final double x = stack.getXOffset(ch.getCenter());
+                        final double x = xOffset(ch);
                         final double dx = Math.abs(x1 - x);
 
                         if (dx <= maxSlotDx) {
@@ -865,7 +864,7 @@ public class SlotsRetriever
                 }
 
                 // Not directly close and no compatible equal found
-                final double x2 = stack.getXOffset(ch2.getCenter());
+                final double x2 = xOffset(ch2);
 
                 if (x1 < x2) {
                     setRel(ch1, ch2, BEFORE);
@@ -1020,15 +1019,14 @@ public class SlotsRetriever
     private void inspectSeparateSlots ()
     {
         final SIGraph sig = measure.getStack().getSystem().getSig();
-        final MeasureStack stack = measure.getStack();
 
         for (Relation same : sig.relations(SeparateTimeRelation.class, NextInVoiceRelation.class)) {
             final AbstractChordInter ch1 = (AbstractChordInter) sig.getEdgeSource(same);
             final AbstractChordInter ch2 = (AbstractChordInter) sig.getEdgeTarget(same);
 
             if ((ch1.getMeasure() == measure) && (ch2.getMeasure() == measure)) {
-                final double x1 = stack.getXOffset(ch1.getCenter());
-                final double x2 = stack.getXOffset(ch2.getCenter());
+                final double x1 = xOffset(ch1);
+                final double x2 = xOffset(ch2);
 
                 if (x1 < x2) {
                     setRel(ch1, ch2, BEFORE);
@@ -1093,6 +1091,24 @@ public class SlotsRetriever
                 it.remove();
             }
         }
+    }
+
+    //---------//
+    // xOffset //
+    //---------//
+    /**
+     * Report the abscissa offset of a chord in the stack, the heads displaced by a second left out.
+     *
+     * @param chord the provided chord
+     * @return the abscissa offset of its column
+     */
+    private double xOffset (AbstractChordInter chord)
+    {
+        final Point center = (chord instanceof HeadChordInter headChord) //
+                ? headChord.getColumnCenter()
+                : chord.getCenter();
+
+        return measure.getStack().getXOffset(center);
     }
 
     //--------//
