@@ -717,7 +717,9 @@ public class PageRhythm
         logger.debug("PageRhythm.reprocessStack {}", stack);
 
         Rational expectedDuration = stack.getExpectedDuration();
-        new StackRhythm(stack).process(expectedDuration);
+
+        // The time may be printed on a previous page
+        new StackRhythm(stack).process(expectedDuration, stack.getRhythmTime());
 
         // Refine voices IDs within the containing system
         Voices.refineSystem(stack.getSystem());

@@ -334,6 +334,7 @@ public class StackRhythm
                          TimeRational time)
     {
         this.time = time;
+        stack.setRhythmTime(time);
         process(expectedDuration);
     }
 

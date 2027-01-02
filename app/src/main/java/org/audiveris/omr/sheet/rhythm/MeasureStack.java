@@ -160,6 +160,9 @@ public class MeasureStack
     @XmlJavaTypeAdapter(TimeRational.JaxbAdapter.class)
     private TimeRational inferredTime;
 
+    /** The time in force when the rhythm was last processed for the whole page. Not persistent. */
+    private TimeRational rhythmTime;
+
     /**
      * Actual measure stack duration, based on durations of contained chords.
      * <ul>
@@ -808,6 +811,32 @@ public class MeasureStack
     public Rational getExpectedDuration ()
     {
         return expectedDuration;
+    }
+
+    //---------------//
+    // getRhythmTime //
+    //---------------//
+    /**
+     * Report the time in force when the rhythm was last processed for the whole page.
+     *
+     * @return the time in force, perhaps printed on a previous page, or null if not known
+     */
+    public TimeRational getRhythmTime ()
+    {
+        return rhythmTime;
+    }
+
+    //---------------//
+    // setRhythmTime //
+    //---------------//
+    /**
+     * Set the time in force.
+     *
+     * @param rhythmTime the time in force, or null if not known
+     */
+    public void setRhythmTime (TimeRational rhythmTime)
+    {
+        this.rhythmTime = rhythmTime;
     }
 
     //-----------------//
