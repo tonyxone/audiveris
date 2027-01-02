@@ -1202,6 +1202,15 @@ public abstract class VectorChecker
             }
         }
 
+        // An 8 alone is either an octave sign or the number of a tuplet
+        for (Symbol symbol : vectorSymbols.intersected(Category.OCTAVE, system.getBounds())) {
+            if ((symbol.kind() == Kind.OCTAVE_8_BARE) && system.getArea().contains(
+                    symbol.bounds().getCenterX(),
+                    symbol.bounds().getCenterY())) {
+                numbers.put(symbol.bounds().getBounds(), 8);
+            }
+        }
+
         return numbers;
     }
 

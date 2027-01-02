@@ -37,6 +37,7 @@ import org.audiveris.omr.sig.inter.HeadChordInter;
 import org.audiveris.omr.sig.inter.HeadInter;
 import org.audiveris.omr.sig.inter.Inter;
 import org.audiveris.omr.sig.inter.Inters;
+import org.audiveris.omr.sig.inter.OctaveShiftInter;
 import org.audiveris.omr.sig.inter.RestChordInter;
 import org.audiveris.omr.sig.inter.TupletInter;
 import org.audiveris.omr.sig.inter.WordInter;
@@ -412,7 +413,7 @@ public class StackRhythm
      * 7 of Chopin's Prelude op. 28 no. 15 or the 9 and 11 of Liszt's second Ballade.
      * <p>
      * A number tells how many notes there are, not the time they fill. This is first the time
-     * of a power of 2, as 4 for 5 or 7, and 8 for 9 to 15. If the measure does not fit then, a
+     * of a power of 2, as 4 for 5 or 7, and 8 for 9 to 15, or the time of 6 for 8. If the measure does not fit then, a
      * single number gets the time left by the rest of the measure. A measure that still does not
      * fit is read without the numbers, as before.
      *
@@ -432,7 +433,7 @@ public class StackRhythm
 
         final Set<Integer> counts = VectorChecker.drawnTupletCounts(stack.getSystem().getSheet());
 
-        if (counts.isEmpty()) {
+        if (counts.isEmpty() && numbers.isEmpty()) {
             return ok;
         }
 
@@ -464,7 +465,11 @@ public class StackRhythm
             if (!groups.isEmpty()) {
                 for (List<AbstractChordInter> group : groups) {
                     final int count = group.size();
-                    final int normal = (count == 4) ? 3 : Integer.highestOneBit(count - 1);
+                    final int normal = switch (count) {
+                        case 4 -> 3;
+                        case 8 -> 6;
+                        default -> Integer.highestOneBit(count - 1);
+                    };
                     forcedFactors.put(group, new DurationFactor(normal, count));
                 }
 
@@ -501,6 +506,7 @@ public class StackRhythm
             if (fits(measure, expected)) {
                 logger.info("{} read with {} printed tuplet numbers", measure, forced.get(measure)
                         .size());
+                removeFalseOctaves(forced.get(measure), numbers);
             } else {
                 forced.remove(measure).forEach(forcedFactors::remove);
                 dropped = true;
@@ -508,6 +514,34 @@ public class StackRhythm
         }
 
         return dropped ? doProcess() : ok;
+    }
+
+    //--------------------//
+    // removeFalseOctaves //
+    //--------------------//
+    /**
+     * Remove the octave signs which are the 8 of a tuplet.
+     *
+     * @param groups  the tuplets read
+     * @param numbers the numbers printed in the system, per bounds
+     */
+    private void removeFalseOctaves (List<List<AbstractChordInter>> groups,
+                                     Map<Rectangle, Integer> numbers)
+    {
+        for (Inter octave : stack.getSystem().getSig().inters(OctaveShiftInter.class)) {
+            for (Map.Entry<Rectangle, Integer> entry : numbers.entrySet()) {
+                final Rectangle box = entry.getKey();
+
+                if ((entry.getValue() == 8) && box.intersects(octave.getBounds())
+                        && groups.stream().anyMatch(
+                                group -> (group.size() == 8) && (group.get(0).getCenter().x < box.x)
+                                        && (group.get(7).getCenter().x > box.x))) {
+                    octave.remove();
+
+                    break;
+                }
+            }
+        }
     }
 
     //--------------//
