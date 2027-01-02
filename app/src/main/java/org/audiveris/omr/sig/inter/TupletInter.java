@@ -25,6 +25,7 @@ import org.audiveris.omr.constant.ConstantSet;
 import org.audiveris.omr.glyph.Glyph;
 import org.audiveris.omr.glyph.Shape;
 import org.audiveris.omr.math.GeoOrder;
+import org.audiveris.omr.math.GeoUtil;
 import org.audiveris.omr.math.Rational;
 import org.audiveris.omr.sheet.DurationFactor;
 import org.audiveris.omr.sheet.Scale;
@@ -33,6 +34,7 @@ import org.audiveris.omr.sheet.SystemInfo;
 import org.audiveris.omr.sheet.rhythm.MeasureStack;
 import org.audiveris.omr.sheet.rhythm.TupletsBuilder;
 import org.audiveris.omr.sheet.rhythm.Voice;
+import org.audiveris.omr.sheet.vector.VectorSymbols;
 import org.audiveris.omr.sig.relation.ChordTupletRelation;
 import org.audiveris.omr.sig.relation.Link;
 import org.audiveris.omr.sig.relation.Relation;
@@ -317,9 +319,19 @@ public class TupletInter
     {
         final Rectangle luBox = glyph.getBounds();
         final Scale scale = system.getSheet().getScale();
+
+        // A number the PDF draws between two staves of the system is trusted further from the
+        // chords: with a triplet on both staves, or one within another, the numbers pile up there
+        final Point middle = GeoUtil.center(luBox);
+        final boolean drawn = (middle.y > system.getFirstStaff().getMidLine().yAt(middle.x)) //
+                && (middle.y < system.getLastStaff().getMidLine().yAt(middle.x)) //
+                && !VectorSymbols.of(system.getSheet()).intersected(
+                        VectorSymbols.Category.TUPLET,
+                        luBox).isEmpty();
         luBox.grow(
                 scale.toPixels(constants.maxTupletChordDx),
-                scale.toPixels(constants.maxTupletChordDy));
+                scale.toPixels(
+                        drawn ? constants.maxDrawnTupletChordDy : constants.maxTupletChordDy));
 
         final List<Inter> nearby = Inters.intersectedInters(
                 systemChords,
@@ -417,6 +429,10 @@ public class TupletInter
         private final Scale.Fraction maxTupletChordDx = new Scale.Fraction(
                 3,
                 "Maximum abscissa gap between tuplet and closest chord");
+
+        private final Scale.Fraction maxDrawnTupletChordDy = new Scale.Fraction(
+                7,
+                "Maximum ordinate gap between a tuplet drawn by the PDF and closest chord");
 
         private final Scale.Fraction maxTupletChordDy = new Scale.Fraction(
                 3,
