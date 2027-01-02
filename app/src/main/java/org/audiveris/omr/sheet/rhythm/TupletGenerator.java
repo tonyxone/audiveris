@@ -110,6 +110,9 @@ public class TupletGenerator
     /**
      * Gather the chords of the provided voice into chord groups (likely to be linked
      * to a tuplet sign).
+     * <p>
+     * A chord that starts within a beat stays in the current group, so that three quarters which
+     * last two beats as a triplet make one group.
      *
      * @param voice    the provided voice
      * @param duration the normal duration of a chord group (generally one beat)
@@ -125,21 +128,19 @@ public class TupletGenerator
 
         // Groups start with the voice, which may start after the measure start
         final Rational start = voice.getChords().get(0).getTimeOffset();
-        Rational nextTime = (start != null) ? start : Rational.ZERO;
+        final Rational origin = (start != null) ? start : Rational.ZERO;
         List<AbstractChordInter> currentGroup = null;
 
         for (AbstractChordInter ch : voice.getChords()) {
             final Rational time = ch.getTimeOffset();
 
             // A chord with no time offset yet just stays in the current group
-            if ((time != null) && (time.compareTo(nextTime) >= 0)) {
-                nextTime = nextTime.plus(rawDuration);
+            if ((currentGroup == null) || ((time != null) && (time.minus(origin).divides(
+                    rawDuration).den == 1))) {
                 groups.add(currentGroup = new ArrayList<>());
             }
 
-            if (currentGroup != null) {
-                currentGroup.add(ch);
-            }
+            currentGroup.add(ch);
         }
 
         return groups;
