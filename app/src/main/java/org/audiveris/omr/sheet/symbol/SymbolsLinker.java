@@ -47,6 +47,7 @@ import org.audiveris.omr.sig.inter.NumberInter;
 import org.audiveris.omr.sig.inter.OctaveShiftInter;
 import org.audiveris.omr.sig.inter.OrnamentInter;
 import org.audiveris.omr.sig.inter.PedalInter;
+import org.audiveris.omr.sig.inter.RestInter;
 import org.audiveris.omr.sig.inter.SentenceInter;
 import org.audiveris.omr.sig.inter.SlurInter;
 import org.audiveris.omr.sig.inter.SmallChordInter;
@@ -551,6 +552,15 @@ public class SymbolsLinker
                     if (inter.getBounds().intersects(glyph.getBounds())
                             && !sig.containsEdge(alter, inter)) {
                         sig.addEdge(alter, inter, new NoExclusion());
+                    }
+                }
+
+                // A rest of another voice the PDF draws may touch it: both are there
+                for (Inter rest : sig.inters(RestInter.class)) {
+                    if (rest.getBounds().intersects(glyph.getBounds()) && !sig.containsEdge(
+                            alter,
+                            rest) && VectorChecker.isDrawn(rest)) {
+                        sig.addEdge(alter, rest, new NoExclusion());
                     }
                 }
 

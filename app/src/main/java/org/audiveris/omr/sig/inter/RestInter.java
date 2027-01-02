@@ -30,6 +30,7 @@ import org.audiveris.omr.sheet.Scale;
 import org.audiveris.omr.sheet.Staff;
 import org.audiveris.omr.sheet.SystemInfo;
 import org.audiveris.omr.sheet.rhythm.Measure;
+import org.audiveris.omr.sheet.vector.VectorChecker;
 import org.audiveris.omr.sig.relation.Containment;
 import org.audiveris.omr.sig.relation.Link;
 import org.audiveris.omr.sig.ui.AdditionTask;
@@ -152,7 +153,7 @@ public class RestInter
     /**
      * Try to create a Rest inter.
      * <p>
-     * A rest cannot be too close abscissa-wise to a head-chord.
+     * A rest cannot be too close abscissa-wise to a head-chord, unless the PDF draws it there.
      *
      * @param glyph            underlying glyph
      * @param shape            precise shape
@@ -181,6 +182,12 @@ public class RestInter
         if (measure == null) {
             return null;
         }
+
+        // A rest the PDF draws is there, even right above or below a chord of another voice, as
+        // the quarter rests under the half notes of the aria of Bach's Goldberg Variations
+        final boolean drawn = VectorChecker.isDrawn(
+                system.getSheet(),
+                new RestInter(glyph, shape, grade, restStaff, restStaff.pitchPositionOf(centroid)));
 
         // Check horizontal position WRT head-chords
         final int minDx = system.getSheet().getScale().toPixels(constants.minInterChordDx);
@@ -213,7 +220,7 @@ public class RestInter
                 continue;
             }
 
-            if (fatBox.intersects(chord.getBounds())) {
+            if (!drawn && fatBox.intersects(chord.getBounds())) {
                 double dx = chord.getCenter2D().getX() - restCenter.getX();
 
                 if (Math.abs(dx) < minDx) {
