@@ -156,6 +156,23 @@ public class VectorBeams
                 b -> b.isSameAs(median));
     }
 
+    //-------------//
+    // isDrawnHook //
+    //-------------//
+    /**
+     * Tell whether the PDF draws a beam as a hook.
+     *
+     * @param beam     the beam read
+     * @param maxWidth maximum width of a hook
+     * @return true if so
+     */
+    public static boolean isDrawnHook (AbstractBeamInter beam,
+                                       double maxWidth)
+    {
+        return of(beam.getSig().getSystem().getSheet()).stream().anyMatch(
+                b -> b.isHook(maxWidth) && b.isSameAs(beam.getMedian()));
+    }
+
     //-----------//
     // linkStems //
     //-----------//
