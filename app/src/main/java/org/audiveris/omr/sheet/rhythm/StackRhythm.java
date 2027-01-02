@@ -968,6 +968,10 @@ public class StackRhythm
      * A dot the beam group places is kept: in the last movement of Beethoven's Moonlight
      * sonata, four 32nds sharing their heads with longer flagged notes make an eighth only
      * without the dot, and a bar read wrong elsewhere could fit with the dot on a 32nd.
+     * <p>
+     * Two heads a step apart also have their dots at the same height when the lower one is on a
+     * line: the dot may belong to the closer head, set aside between the other one and the dot
+     * (Debussy's Clair de lune, bar 38).
      *
      * @param ok the current status
      * @return the new status
@@ -999,6 +1003,13 @@ public class StackRhythm
                             && (AugmentationDotInter.dottedByBeamGroup(head, mirror) != head)) {
                         // The beam group of the shorter chord, when it tells, is trusted
                         pairs.add(new HeadInter[] { head, mirror });
+                    } else if ((note instanceof HeadInter head) && (head.getMirror() == null)
+                            && (head.getFirstAugmentationDot() != null)) {
+                        final HeadInter below = undottedBelow(head, measure);
+
+                        if (below != null) {
+                            pairs.add(new HeadInter[] { head, below });
+                        }
                     }
                 }
             }
@@ -1049,6 +1060,36 @@ public class StackRhythm
         }
 
         return reverted ? doProcess() : result;
+    }
+
+    /**
+     * Report the head with no dot which stands one step below a dotted head of another chord,
+     * between this head and its dot.
+     */
+    private static HeadInter undottedBelow (HeadInter head,
+                                            Measure measure)
+    {
+        final int dotX = head.getFirstAugmentationDot().getCenter().x;
+
+        for (AbstractChordInter chord : measure.getStandardChords()) {
+            if (chord == head.getChord()) {
+                continue;
+            }
+
+            for (Inter note : chord.getNotes()) {
+                if ((note instanceof HeadInter other) && (other.getStaff() == head.getStaff())
+                        && (other.getMirror() == null) && (other.getIntegerPitch() == (head
+                                .getIntegerPitch() + 1)) && (other.getFirstAugmentationDot()
+                                        == null) && (other.getCenter().x > head.getCenter().x)
+                        && (other.getCenter().x < dotX) && (GeoUtil.xGap(
+                                head.getBounds(),
+                                other.getBounds()) <= (head.getBounds().width / 4))) {
+                    return other;
+                }
+            }
+        }
+
+        return null;
     }
 
     /**
