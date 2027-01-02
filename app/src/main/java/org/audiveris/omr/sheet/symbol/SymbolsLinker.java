@@ -54,6 +54,7 @@ import org.audiveris.omr.sig.inter.StemInter;
 import org.audiveris.omr.sig.inter.WedgeInter;
 import org.audiveris.omr.sig.relation.AlterHeadRelation;
 import org.audiveris.omr.sig.relation.ChordGraceRelation;
+import org.audiveris.omr.sig.relation.ChordWedgeRelation;
 import org.audiveris.omr.sig.relation.Link;
 import org.audiveris.omr.sig.relation.NoExclusion;
 import org.audiveris.omr.sig.relation.Relation;
@@ -361,7 +362,12 @@ public class SymbolsLinker
                 final Collection<Link> links = wedge.searchLinks(system);
 
                 for (Link link : links) {
-                    link.applyTo(wedge);
+                    final ChordWedgeRelation rel = (ChordWedgeRelation) link.relation;
+
+                    // A short wedge may start and stop on the same chord, hence two relations
+                    if (wedge.getChord(rel.getSide()) == null) {
+                        sig.addEdge(link.partner, wedge, rel);
+                    }
                 }
             } catch (Exception ex) {
                 logger.warn("Error in linkWedges for {} {}", inter, ex.toString(), ex);
