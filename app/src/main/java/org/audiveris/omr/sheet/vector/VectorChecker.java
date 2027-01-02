@@ -1454,6 +1454,62 @@ public abstract class VectorChecker
         removeVoidGhosts(system);
         moveHeadsOntoDrawn(system);
         preferDrawnPitches(system);
+        removeUndrawnHeads(system);
+    }
+
+    //--------------------//
+    // removeUndrawnHeads //
+    //--------------------//
+    /**
+     * On a page of a known font, remove the heads read where the PDF draws no head at all.
+     * <p>
+     * Such a head is a piece of another sign, as the left bar of the last sharp in bar 21 of
+     * Mozart's sonata K. 574, which was then lost. This is done only where most drawn heads are
+     * read.
+     *
+     * @param system the system to process
+     */
+    private static void removeUndrawnHeads (SystemInfo system)
+    {
+        final Sheet sheet = system.getSheet();
+        final VectorSymbols vectorSymbols = VectorSymbols.of(sheet);
+
+        if (vectorSymbols.isEmpty() || !vectorSymbols.isKnownFont()) {
+            return;
+        }
+
+        final double margin = sheet.getScale().toPixelsDouble(constants.centerMargin);
+        final List<Inter> heads = system.getSig().inters(HeadInter.class);
+        final List<Symbol> symbols = vectorSymbols.intersected(Category.HEAD, system.getBounds());
+        final long nRead = symbols.stream().filter(s -> isReadOn(s, heads, margin)).count();
+
+        if (symbols.isEmpty() || (nRead < (constants.minAgreement.getValue() * symbols.size()))) {
+            return;
+        }
+
+        for (Inter head : heads) {
+            final Kind kind = kindOf(head);
+
+            if (head.isRemoved() || (kind == null) || (kind.category != Category.HEAD)) {
+                continue;
+            }
+
+            final Point2D center = head.getCenter2D();
+
+            if (symbols.stream().noneMatch(s -> {
+                final Rectangle2D b = s.bounds();
+
+                return (Math.abs(center.getX() - b.getCenterX()) <= ((b.getWidth() / 2) + margin))
+                        && (Math.abs(center.getY() - b.getCenterY()) <= ((b.getHeight() / 2)
+                                + margin));
+            })) {
+                if (head.isVip()) {
+                    logger.info("VIP {} no head drawn there by the PDF", head);
+                }
+
+                head.remove();
+            }
+        }
     }
 
     //--------------------//
