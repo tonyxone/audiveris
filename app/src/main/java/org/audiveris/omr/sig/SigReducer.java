@@ -107,6 +107,7 @@ import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collection;
 import java.util.Collections;
+import java.util.Comparator;
 import java.util.EnumMap;
 import java.util.Iterator;
 import java.util.LinkedHashMap;
@@ -2903,6 +2904,10 @@ public class SigReducer
 
         Collections.sort(dots, Inters.byCenterOrdinate);
 
+        if (shareDots(head, rels, dots)) {
+            return 1;
+        }
+
         // Select the "best" dot
         AugmentationDotInter selected = null;
 
@@ -2944,6 +2949,14 @@ public class SigReducer
             }
         }
 
+        if (selected == null) {
+            // A head between two lines takes the dot level with it
+            final int yHead = head.getCenter().y;
+            selected = (AugmentationDotInter) Collections.min(
+                    dots,
+                    Comparator.comparingInt(dot -> Math.abs(dot.getCenter().y - yHead)));
+        }
+
         int modifs = 0;
 
         for (Relation rel : rels) {
@@ -2954,6 +2967,53 @@ public class SigReducer
         }
 
         return modifs;
+    }
+
+    //-----------//
+    // shareDots //
+    //-----------//
+    /**
+     * Give each voice its own dot, when two dots were linked to the same copy of a head shared by
+     * two voices.
+     * <p>
+     * In bar 23 of the aria of Bach's Goldberg Variations, a dotted quarter and a dotted eighth
+     * share a head, and both dots are printed one above the other.
+     *
+     * @param head the head with several dots
+     * @param rels the augmentation links of the head
+     * @param dots the related dots, top down
+     * @return true if one dot has been moved to the other copy of the head
+     */
+    private boolean shareDots (HeadInter head,
+                               Set<Relation> rels,
+                               List<Inter> dots)
+    {
+        final HeadInter mirror = (HeadInter) head.getMirror();
+
+        if ((mirror == null) || mirror.isRemoved() || (dots.size() != 2)
+                || (head.getChord() == null) || (mirror.getChord() == null)
+                || sig.hasRelation(mirror, AugmentationRelation.class)) {
+            return false;
+        }
+
+        // The upper dot is for the upper voice
+        final boolean upper = head.getChord().getCenter().y < mirror.getChord().getCenter().y;
+        final Inter moved = dots.get(upper ? 1 : 0);
+
+        if (sig.getRelations(moved, AugmentationRelation.class).size() != 1) {
+            return false;
+        }
+
+        for (Relation rel : rels) {
+            if (sig.getEdgeSource(rel) == moved) {
+                sig.removeEdge(rel);
+                sig.addEdge(moved, mirror, new AugmentationRelation());
+
+                return true;
+            }
+        }
+
+        return false;
     }
 
     //-------------//
